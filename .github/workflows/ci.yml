@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.12", "3.13"]
+    services:
+      redis:  # a real Redis for the checkpoint tests
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      REDIS_URL: redis://localhost:6379/0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install
+        run: pip install -e ".[dev]"
+      - name: Lint (Ruff)
+        run: ruff check .
+      - name: Type check (Mypy)
+        run: mypy
+      - name: Test (Pytest)
+        run: pytest -q
+
+  docker:
+    # Builds the image and runs the Compose stack (app + Redis) the way a user would.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and start (waits for both health checks)
+        run: docker compose up --build --detach --wait --wait-timeout 180
+      - name: Smoke test the HTTP API
+        run: |
+          curl -fsS http://127.0.0.1:8000/api/health | tee health.json
+          grep -q '"store":"RedisCheckpointStore"' health.json
+          curl -fsS http://127.0.0.1:8000/ | grep -q "Agent Orchestrator"
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/api/runs/nosuchrun/trace)" = 404
+      - name: Checkpoints survive restarting Redis and the app
+        run: |
+          docker compose exec -T app python - write < scripts/docker_smoke.py
+          docker compose restart redis app
+          docker compose up --detach --wait --wait-timeout 120
+          docker compose exec -T app python - read < scripts/docker_smoke.py
+      - name: Runs as a non-root user
+        run: test "$(docker compose exec -T app id -u)" = 10001
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose logs
+      - name: Stop
+        if: always()
+        run: docker compose down --volumes

@@ -1,0 +1,42 @@
+# docker compose up --build    then open http://127.0.0.1:8000
+#
+# API keys and settings come from .env (copy .env.example). They are passed to the container
+# at runtime and never baked into the image.
+
+services:
+  redis:
+    image: redis:7-alpine
+    # Append-only file: checkpoints survive a Redis restart.
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  app:
+    build: .
+    image: agent-orchestrator
+    depends_on:
+      redis:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      ORCH_REDIS_URL: redis://redis:6379/0
+      ORCH_REDIS_TTL_S: "604800"  # finished runs expire after 7 days
+    ports:
+      # Only reachable from this machine. The dashboard has no login, so don't expose it
+      # on a public interface without putting authentication in front of it.
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - workspace:/home/app/workspace  # files the agents write
+    restart: unless-stopped
+
+volumes:
+  redis-data:
+  workspace:

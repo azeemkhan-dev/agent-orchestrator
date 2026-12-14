@@ -1,0 +1,23 @@
+# Only pyproject.toml, README.md, LICENSE and src/ are needed to build the image.
+.git
+.github
+.venv
+venv
+.env
+**/__pycache__
+*.py[cod]
+.mypy_cache
+.pytest_cache
+.ruff_cache
+.checkpoints
+.rag_index
+data
+results
+results_run.log
+workspace
+docs
+tests
+scripts
+dist
+build
+*.egg-info

@@ -1,0 +1,427 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent Orchestrator · live</title>
+<style>
+  :root {
+    --bg: #f6f5f1; --panel: #ffffff; --ink: #1d1d1b; --muted: #6f6d66; --line: #e3e0d8;
+    --pending: #b9b5aa; --running: #2f6fdb; --awaiting: #c98a0b; --done: #2e8b57;
+    --failed: #c8423b; --skipped: #9a978e;
+    --mono: ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace;
+    --sans: "Segoe UI", system-ui, -apple-system, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 var(--sans); }
+  header { display: flex; align-items: baseline; gap: 16px; padding: 18px 28px 6px; }
+  header h1 { margin: 0; font-size: 19px; letter-spacing: -0.01em; }
+  header .meta { color: var(--muted); font: 12px var(--mono); }
+  header .author { margin-left: auto; color: var(--muted); font-size: 12px; text-decoration: none; }
+  header .author:hover { color: var(--ink); text-decoration: underline; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 18px; padding: 12px 28px 28px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+  .panel h2 { margin: 0; padding: 12px 16px; font-size: 12px; text-transform: uppercase;
+              letter-spacing: 0.08em; color: var(--muted); border-bottom: 1px solid var(--line); }
+
+  form { display: flex; gap: 10px; padding: 14px 16px; align-items: flex-start; }
+  textarea { flex: 1; min-height: 64px; resize: vertical; padding: 10px 12px; border: 1px solid var(--line);
+             border-radius: 8px; font: 14px/1.45 var(--sans); color: var(--ink); background: #fcfbf8; }
+  textarea:focus { outline: 2px solid var(--running); outline-offset: -1px; }
+  .controls { display: flex; flex-direction: column; gap: 8px; min-width: 150px; }
+  button { border: 0; border-radius: 8px; padding: 10px 16px; font: 600 14px var(--sans); cursor: pointer; }
+  button.primary { background: var(--ink); color: #fff; }
+  button:disabled { opacity: 0.45; cursor: default; }
+  label.check { font-size: 12.5px; color: var(--muted); display: flex; gap: 6px; align-items: center; }
+  .examples { padding: 0 16px 14px; display: flex; flex-wrap: wrap; gap: 6px; }
+  .examples button { background: #efede7; color: var(--ink); font: 12.5px var(--sans); padding: 5px 10px; }
+
+  #status { padding: 10px 16px; font: 12.5px var(--mono); color: var(--muted); border-top: 1px solid var(--line); }
+  #status b { color: var(--ink); }
+
+  #dag-wrap { position: relative; padding: 22px 18px 26px; min-height: 260px; overflow-x: auto; }
+  #dag { position: relative; display: flex; gap: 44px; align-items: flex-start; }
+  #edges { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
+  .col { display: flex; flex-direction: column; gap: 16px; }
+  .col-label { font: 11px var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; }
+  .empty { color: var(--muted); padding: 50px 0; text-align: center; width: 100%; }
+
+  /* Timeline (trace) */
+  #tl-wrap { padding: 12px 16px 14px; }
+  #tl-wrap .empty { padding: 18px 0; }
+  .tl-row { display: grid; grid-template-columns: 150px minmax(0, 1fr); align-items: center; height: 26px; }
+  .tl-lane { font: 11.5px var(--mono); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-right: 8px; }
+  .tl-track { position: relative; height: 20px; background: #f6f5f1; border-radius: 4px; }
+  .tl-bar { position: absolute; top: 0; height: 100%; border-radius: 3px; min-width: 2px; }
+  .tl-bar.k-step      { background: #2e8b5726; border: 1px solid #2e8b5766; }
+  .tl-bar.k-step.err  { background: #c8423b26; border-color: #c8423b88; }
+  .tl-bar.k-plan, .tl-bar.k-synthesis { background: #1d1d1b14; border: 1px solid #1d1d1b33; }
+  .tl-bar.k-llm       { top: 4px; height: 12px; background: var(--running); opacity: 0.85; }
+  .tl-bar.k-tool      { top: 4px; height: 12px; background: #7b4fc9; }
+  .tl-bar.k-approval  { top: 4px; height: 12px; background: var(--awaiting); opacity: 0.8; }
+  .tl-axis { display: grid; grid-template-columns: 150px minmax(0, 1fr); font: 10.5px var(--mono); color: var(--muted); margin-top: 4px; }
+  .tl-axis div:last-child { display: flex; justify-content: space-between; }
+  .tl-foot { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin-top: 10px; font: 12px var(--mono); color: var(--muted); }
+  .tl-foot b { color: var(--ink); }
+  .tl-key { display: inline-flex; align-items: center; gap: 5px; }
+  .tl-key i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+  .tl-foot a { margin-left: auto; color: var(--running); text-decoration: none; }
+  .card { width: 196px; border: 1px solid var(--line); border-left: 4px solid var(--pending);
+          border-radius: 8px; background: #fff; padding: 10px 12px; transition: border-color .25s, box-shadow .25s; }
+  .card .id { font: 600 12.5px var(--mono); display: flex; justify-content: space-between; gap: 8px; }
+  .card .badge { font: 600 10.5px var(--mono); text-transform: uppercase; color: var(--pending); }
+  .card .task { margin-top: 4px; font-size: 13px; color: #3b3a36; }
+  .card .tools { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 4px; }
+  .card .tool { font: 11px var(--mono); background: #eef2fb; color: #2b4f99; padding: 1px 6px; border-radius: 4px; }
+  .card .tool.used { background: #2b4f99; color: #fff; }
+  .card .result { margin-top: 6px; font-size: 12px; color: var(--muted); max-height: 54px; overflow: hidden; }
+  .card.running  { border-left-color: var(--running); box-shadow: 0 0 0 3px #2f6fdb22; animation: pulse 1.4s infinite; }
+  .card.running .badge { color: var(--running); }
+  .card.awaiting { border-left-color: var(--awaiting); box-shadow: 0 0 0 3px #c98a0b33; }
+  .card.awaiting .badge { color: var(--awaiting); }
+  .card.done { border-left-color: var(--done); } .card.done .badge { color: var(--done); }
+  .card.failed { border-left-color: var(--failed); } .card.failed .badge { color: var(--failed); }
+  .card.skipped { border-left-color: var(--skipped); opacity: .6; } .card.skipped .badge { color: var(--skipped); }
+  @keyframes pulse { 50% { box-shadow: 0 0 0 6px #2f6fdb14; } }
+  path.edge { fill: none; stroke: #c9c5bb; stroke-width: 1.6; }
+  path.edge.live { stroke: var(--running); stroke-dasharray: 5 5; animation: flow 0.8s linear infinite; }
+  path.edge.done { stroke: var(--done); }
+  @keyframes flow { to { stroke-dashoffset: -10; } }
+
+  #answer { padding: 14px 18px; font-size: 14px; }
+  #answer pre { background: #1d1d1b; color: #f3f1ea; padding: 12px 14px; border-radius: 8px;
+                overflow-x: auto; font: 12.5px/1.5 var(--mono); }
+  #answer code { font-family: var(--mono); background: #efede7; padding: 0 4px; border-radius: 3px; }
+  #answer pre code { background: none; padding: 0; }
+  .stack { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+
+  #log { list-style: none; margin: 0; padding: 6px 0; max-height: calc(100vh - 140px); overflow-y: auto;
+         font: 12px/1.45 var(--mono); }
+  #log li { padding: 5px 14px; border-bottom: 1px dashed #eeebe4; }
+  #log .t { color: var(--muted); margin-right: 6px; }
+  #log .k { display: inline-block; min-width: 62px; font-weight: 600; }
+  #log .d { color: #4a4943; word-break: break-word; }
+  .k-start { color: var(--running); } .k-done, .k-finish { color: var(--done); }
+  .k-fail, .k-error { color: var(--failed); } .k-approval, .k-approval_resolved { color: var(--awaiting); }
+  .k-tool { color: #2b4f99; } .k-skip { color: var(--skipped); }
+
+  #modal { position: fixed; inset: 0; background: #1d1d1b66; display: none; align-items: center; justify-content: center; }
+  #modal.show { display: flex; }
+  #modal .box { background: #fff; border-radius: 12px; padding: 22px; width: min(560px, 92vw); box-shadow: 0 20px 60px #0004; }
+  #modal h3 { margin: 0 0 6px; font-size: 16px; }
+  #modal p { color: var(--muted); margin: 0 0 12px; font-size: 13px; }
+  #modal pre { background: #f6f5f1; padding: 10px 12px; border-radius: 8px; white-space: pre-wrap;
+               word-break: break-word; font: 12px var(--mono); max-height: 240px; overflow-y: auto; }
+  #modal .row { display: flex; gap: 10px; justify-content: flex-end; margin-top: 14px; }
+  .approve { background: var(--done); color: #fff; } .deny { background: #efede7; color: var(--ink); }
+  @media (max-width: 1200px) { main { grid-template-columns: 1fr; } #log { max-height: 320px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Agent Orchestrator</h1>
+  <span class="meta" id="cfg">connecting…</span>
+  <a class="author" href="mailto:connect.azeemkhan@gmail.com">by Azeem Khan · connect.azeemkhan@gmail.com</a>
+</header>
+<main>
+  <div class="stack">
+    <section class="panel">
+      <h2>Goal</h2>
+      <form id="form">
+        <textarea id="goal" required placeholder="Describe a goal. The planner splits it into steps that run in parallel where possible."></textarea>
+        <div class="controls">
+          <button class="primary" id="go" type="submit">Run</button>
+          <label class="check"><input type="checkbox" id="auto"> auto-approve</label>
+        </div>
+      </form>
+      <div class="examples" id="examples"></div>
+      <div id="status">Idle.</div>
+    </section>
+
+    <section class="panel">
+      <h2>Plan · live DAG</h2>
+      <div id="dag-wrap">
+        <svg id="edges"></svg>
+        <div id="dag"><div class="empty">The plan appears here once the planner has finished.</div></div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Timeline · trace</h2>
+      <div id="tl-wrap"><div class="empty">Spans appear here as the run progresses.</div></div>
+    </section>
+
+    <section class="panel">
+      <h2>Final answer</h2>
+      <div id="answer"><span style="color:var(--muted)">Waiting for a run.</span></div>
+    </section>
+  </div>
+
+  <section class="panel">
+    <h2>Event stream</h2>
+    <ul id="log"></ul>
+  </section>
+</main>
+
+<div id="modal">
+  <div class="box">
+    <h3>Approval needed</h3>
+    <p id="m-step"></p>
+    <pre id="m-req"></pre>
+    <div class="row">
+      <button class="deny" id="m-deny">Deny</button>
+      <button class="approve" id="m-ok">Approve</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const EXAMPLES = [
+  "Write a Python merge sort with a docstring, check it parses, and save it to sort.py. Separately, calculate 2**20 + 3**10.",
+  "Write a Python function that checks whether a number is prime and one that returns the nth Fibonacci number. Validate both, then save them to mathutils.py.",
+  "Compare bubble sort and merge sort in a short table, and separately compute 1.07**10 * 25000.",
+];
+let runId = null, es = null, lastSeq = 0, plan = null, spans = [], tlTimer = null;
+const stepState = {};
+const approvals = [];
+
+fetch("/api/config").then(r => r.json()).then(c => {
+  $("#cfg").textContent = `${c.provider} · ${c.model} · ${c.max_parallel} parallel`;
+});
+for (const ex of EXAMPLES) {
+  const b = document.createElement("button");
+  b.type = "button"; b.textContent = ex.length > 64 ? ex.slice(0, 62) + "…" : ex; b.title = ex;
+  b.onclick = () => { $("#goal").value = ex; };
+  $("#examples").appendChild(b);
+}
+
+$("#form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const goal = $("#goal").value.trim();
+  if (!goal) return;
+  reset();
+  $("#go").disabled = true;
+  setStatus("Starting…");
+  const res = await fetch("/api/runs", {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({goal, auto_approve: $("#auto").checked}),
+  });
+  if (!res.ok) { setStatus("Could not start: " + res.status); $("#go").disabled = false; return; }
+  runId = (await res.json()).run_id;
+  es = new EventSource(`/api/runs/${runId}/events`);
+  es.onmessage = (m) => {
+    const ev = JSON.parse(m.data);
+    if (ev.seq <= lastSeq) return;   // reconnects replay history; skip what we have seen
+    lastSeq = ev.seq;
+    handle(ev);
+  };
+});
+
+function reset() {
+  if (es) es.close();
+  lastSeq = 0; plan = null; approvals.length = 0; spans = [];
+  $("#tl-wrap").innerHTML = '<div class="empty">Spans appear here as the run progresses.</div>';
+  for (const k of Object.keys(stepState)) delete stepState[k];
+  $("#log").innerHTML = "";
+  $("#dag").innerHTML = '<div class="empty">Planning…</div>';
+  $("#edges").innerHTML = "";
+  $("#answer").innerHTML = '<span style="color:var(--muted)">Running…</span>';
+}
+
+function setStatus(html) { $("#status").innerHTML = html; }
+
+function handle(ev) {
+  log(ev);
+  const s = ev.subject;
+  switch (ev.kind) {
+    case "run": setStatus(`Run <b>${esc(s)}</b> · planning`); break;
+    case "plan_ready": plan = JSON.parse(ev.detail); renderDag(); setStatus(`Run <b>${esc(runId)}</b> · executing`); break;
+    case "start": setStep(s, "running"); break;
+    case "tool": markTool(s, ev.detail.split(" ")[0]); break;
+    case "done": setStep(s, "done", ev.detail); break;
+    case "fail": setStep(s, "failed", ev.detail); break;
+    case "skip": setStep(s, "skipped", ev.detail); break;
+    case "approval": {
+      const a = JSON.parse(ev.detail);
+      approvals.push({step: s, ...a});
+      if (s) setStep(s, "awaiting");
+      showNextApproval();
+      break;
+    }
+    case "approval_resolved": if (s && stepState[s] === "awaiting") setStep(s, "running"); break;
+    case "final": {
+      const f = JSON.parse(ev.detail);
+      $("#answer").innerHTML = f.final_answer ? md(f.final_answer)
+        : `<span style="color:var(--failed)">${esc(f.error || "No answer")}</span>`;
+      const u = f.usage || {};
+      setStatus(`Run <b>${esc(runId)}</b> · ${esc(f.status)} · ${(u.input_tokens||0).toLocaleString()} tokens in, ${(u.output_tokens||0).toLocaleString()} out`);
+      break;
+    }
+    case "error":
+      setStatus(`<span style="color:var(--failed)">${esc(ev.detail)}</span>`);
+      $("#answer").innerHTML = `<span style="color:var(--failed)">${esc(ev.detail)}</span>`;
+      break;
+    case "span": spans.push(JSON.parse(ev.detail)); tlTimer ??= setTimeout(renderTimeline, 150); break;
+    case "end": es.close(); $("#go").disabled = false; break;
+  }
+}
+
+// --- Timeline -----------------------------------------------------------------------------
+// One row per step (plus "orchestrator" for planning and synthesis). Step bars span the whole
+// step; LLM calls, tool calls and approval waits are drawn on top. Overlapping step bars are
+// steps that ran in parallel.
+function renderTimeline() {
+  tlTimer = null;
+  const shown = spans.filter(s => !["run", "attempt"].includes(s.kind));
+  if (!shown.length) return;
+  const byId = Object.fromEntries(spans.map(s => [s.id, s]));
+  const laneOf = (s) => s.kind === "step" ? s.name
+    : (byId[s.parent_id] ? laneOf(byId[s.parent_id]) : "orchestrator");
+  const stepOrder = plan ? plan.steps.map(s => s.id) : [];
+  const lanes = ["orchestrator", ...stepOrder.filter(id => shown.some(s => laneOf(s) === id))];
+  const t0 = Math.min(...spans.map(s => s.start));
+  const t1 = Math.max(...spans.map(s => s.end ?? s.start));
+  const total = Math.max(t1 - t0, 0.001);
+  const pct = (t) => ((t - t0) / total * 100).toFixed(3) + "%";
+  const order = {step: 0, plan: 0, synthesis: 0, approval: 1, llm: 2, tool: 3};
+  let html = "";
+  for (const lane of lanes) {
+    const bars = shown.filter(s => laneOf(s) === lane).sort((a, b) => order[a.kind] - order[b.kind]);
+    html += `<div class="tl-row"><div class="tl-lane" title="${esc(lane)}">${esc(lane)}</div><div class="tl-track">`;
+    for (const s of bars) {
+      const dur = (s.end ?? s.start) - s.start;
+      const a = s.attrs || {};
+      let tip = `${s.kind} ${s.name} · ${dur.toFixed(2)}s`;
+      if (a.input_tokens != null) tip += ` · ${a.input_tokens} in / ${a.output_tokens ?? 0} out tokens`;
+      if (s.kind === "tool" && a.args) tip += ` · ${a.args}`;
+      if (s.error) tip += ` · ${s.error}`;
+      html += `<div class="tl-bar k-${s.kind}${s.status === "error" ? " err" : ""}" `
+        + `style="left:${pct(s.start)};width:calc(${pct(s.start + dur)} - ${pct(s.start)})" title="${esc(tip)}"></div>`;
+    }
+    html += "</div></div>";
+  }
+  const llm = spans.filter(s => s.kind === "llm");
+  const tokens = llm.reduce((n, s) => n + (s.attrs.input_tokens || 0) + (s.attrs.output_tokens || 0), 0);
+  const stepTime = spans.filter(s => s.kind === "step" && s.end).reduce((n, s) => n + s.end - s.start, 0);
+  const work = spans.filter(s => s.kind === "step").map(s => [s.start, s.end ?? s.start]);
+  const busy = work.length ? Math.max(...work.map(w => w[1])) - Math.min(...work.map(w => w[0])) : 0;
+  const key = (c, label) => `<span class="tl-key"><i style="background:${c}"></i>${label}</span>`;
+  html += `<div class="tl-axis"><div></div><div><span>0s</span><span>${(total / 2).toFixed(1)}s</span><span>${total.toFixed(1)}s</span></div></div>`;
+  html += `<div class="tl-foot"><span><b>${total.toFixed(1)}s</b> total</span>`
+    + `<span><b>${llm.length}</b> LLM calls · <b>${tokens.toLocaleString()}</b> tokens</span>`
+    + (busy > 0 && stepTime > busy * 1.05 ? `<span><b>${(stepTime / busy).toFixed(1)}×</b> step work done in parallel</span>` : "")
+    + key("var(--running)", "LLM") + key("#7b4fc9", "tool") + key("var(--awaiting)", "approval")
+    + (runId ? `<a href="/api/runs/${encodeURIComponent(runId)}/trace" download="trace-${esc(runId)}.json" title="Open in ui.perfetto.dev">Download trace ↓</a>` : "")
+    + `</div>`;
+  $("#tl-wrap").innerHTML = html;
+}
+
+function log(ev) {
+  if (ev.kind === "plan_ready" || ev.kind === "end" || ev.kind === "span") return;
+  const li = document.createElement("li");
+  const t = new Date(ev.ts * 1000).toLocaleTimeString([], {hour12: false});
+  let detail = ev.detail;
+  if (ev.kind === "approval") detail = JSON.parse(detail).request;
+  if (ev.kind === "final") detail = JSON.parse(detail).status;
+  if (detail.length > 220) detail = detail.slice(0, 218) + "…";
+  li.innerHTML = `<span class="t">${t}</span><span class="k k-${ev.kind}">${ev.kind}</span> `
+    + `<b>${esc(ev.subject)}</b> <span class="d">${esc(detail)}</span>`;
+  const box = $("#log"); box.appendChild(li); box.scrollTop = box.scrollHeight;
+}
+
+// --- DAG ----------------------------------------------------------------------------------
+function renderDag() {
+  const depth = {};
+  const byId = Object.fromEntries(plan.steps.map(s => [s.id, s]));
+  const d = (id) => depth[id] ??= (byId[id].depends_on.length ? 1 + Math.max(...byId[id].depends_on.map(d)) : 0);
+  plan.steps.forEach(s => d(s.id));
+  const cols = [];
+  for (const s of plan.steps) (cols[depth[s.id]] ??= []).push(s);
+
+  const dag = $("#dag"); dag.innerHTML = "";
+  cols.forEach((col, i) => {
+    const c = document.createElement("div"); c.className = "col";
+    c.innerHTML = `<div class="col-label">${i === 0 ? "start" : "wave " + (i + 1)}</div>`;
+    for (const s of col) {
+      stepState[s.id] = "pending";
+      const card = document.createElement("div");
+      card.className = "card"; card.id = "step-" + s.id;
+      card.innerHTML = `<div class="id"><span>${esc(s.id)}</span><span class="badge">pending</span></div>`
+        + `<div class="task">${esc(s.task)}</div>`
+        + (s.tools.length ? `<div class="tools">${s.tools.map(t => `<span class="tool" data-t="${esc(t)}">${esc(t)}</span>`).join("")}</div>` : "")
+        + (s.requires_approval ? `<div class="tools"><span class="tool" style="background:#fbf1dc;color:#8a5d00">needs approval</span></div>` : "")
+        + `<div class="result"></div>`;
+      c.appendChild(card);
+    }
+    dag.appendChild(c);
+  });
+  requestAnimationFrame(drawEdges);
+}
+
+function drawEdges() {
+  if (!plan) return;
+  const svg = $("#edges"), wrap = $("#dag-wrap").getBoundingClientRect();
+  svg.setAttribute("width", $("#dag-wrap").scrollWidth); svg.setAttribute("height", $("#dag-wrap").scrollHeight);
+  let paths = "";
+  for (const s of plan.steps) for (const dep of s.depends_on) {
+    const a = document.getElementById("step-" + dep).getBoundingClientRect();
+    const b = document.getElementById("step-" + s.id).getBoundingClientRect();
+    const x1 = a.right - wrap.left, y1 = a.top + a.height / 2 - wrap.top;
+    const x2 = b.left - wrap.left, y2 = b.top + b.height / 2 - wrap.top;
+    const mx = (x1 + x2) / 2;
+    const cls = stepState[s.id] === "running" ? "live" : (stepState[dep] === "done" ? "done" : "");
+    paths += `<path class="edge ${cls}" d="M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}"/>`;
+  }
+  svg.innerHTML = `<defs><marker id="arr" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">`
+    + `<path d="M0,0 L8,4 L0,8 z" fill="#b3afa4"/></marker></defs>`
+    + paths.replaceAll('"/>', '" marker-end="url(#arr)"/>');
+}
+window.addEventListener("resize", drawEdges);
+
+function setStep(id, state, detail) {
+  const card = document.getElementById("step-" + id);
+  if (!card) return;
+  stepState[id] = state;
+  card.className = "card " + state;
+  card.querySelector(".badge").textContent = state === "awaiting" ? "awaiting approval" : state;
+  if (detail) card.querySelector(".result").textContent = detail;
+  drawEdges();
+}
+
+function markTool(id, tool) {
+  const el = document.querySelector(`#step-${CSS.escape(id)} .tool[data-t="${CSS.escape(tool)}"]`);
+  if (el) el.classList.add("used");
+}
+
+// --- approvals ----------------------------------------------------------------------------
+function showNextApproval() {
+  if ($("#modal").classList.contains("show") || !approvals.length) return;
+  const a = approvals[0];
+  $("#m-step").textContent = a.step ? `Step “${a.step}” is waiting for you.` : "A step is waiting for you.";
+  $("#m-req").textContent = a.request;
+  $("#modal").classList.add("show");
+}
+async function decide(approve) {
+  const a = approvals.shift();
+  $("#modal").classList.remove("show");
+  await fetch(`/api/runs/${runId}/approvals/${a.id}`, {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({approve}),
+  });
+  showNextApproval();
+}
+$("#m-ok").onclick = () => decide(true);
+$("#m-deny").onclick = () => decide(false);
+
+// --- helpers ------------------------------------------------------------------------------
+function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function md(text) {
+  // Minimal, safe Markdown: escape first, then code fences, inline code, bold, line breaks.
+  const parts = esc(text).split(/```[a-zA-Z0-9]*\n?/);
+  return parts.map((p, i) => i % 2 ? `<pre><code>${p.replace(/\n$/, "")}</code></pre>`
+    : p.replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>")
+  ).join("");
+}
+</script>
+</body>
+</html>

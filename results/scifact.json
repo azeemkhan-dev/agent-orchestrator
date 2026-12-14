@@ -1,0 +1,90 @@
+{
+  "dataset": "BEIR/scifact",
+  "split": "test",
+  "documents": 5183,
+  "queries": 300,
+  "slice": {
+    "definition": "queries matching ACRONYM_OR_ID",
+    "regex": "\\b(?=[A-Za-z0-9-]*\\d)(?=[A-Za-z0-9-]*[A-Za-z])[A-Za-z0-9][A-Za-z0-9-]*\\b|\\b[A-Z]{2,}s?\\b",
+    "queries": 152,
+    "indicative_only": false
+  },
+  "embedding_model": "BAAI/bge-small-en-v1.5",
+  "candidate_depth": 100,
+  "rrf_k": 60,
+  "rerank_model": "Xenova/ms-marco-MiniLM-L-6-v2",
+  "rerank_depth": 20,
+  "bm25": {
+    "k1": 1.2,
+    "b": 0.75
+  },
+  "overall": {
+    "bm25": {
+      "ndcg@10": 0.6712115106003733,
+      "recall@10": 0.7905,
+      "recall@100": 0.8958888888888888,
+      "mrr@10": 0.6398716931216931
+    },
+    "dense": {
+      "ndcg@10": 0.7214501712805126,
+      "recall@10": 0.8395555555555556,
+      "recall@100": 0.955,
+      "mrr@10": 0.6891296296296296
+    },
+    "hybrid": {
+      "ndcg@10": 0.7175308707475222,
+      "recall@10": 0.8437222222222223,
+      "recall@100": 0.9616666666666667,
+      "mrr@10": 0.6852275132275132
+    },
+    "dense+rerank": {
+      "ndcg@10": 0.7056763376882144,
+      "recall@10": 0.8323333333333333,
+      "recall@100": 0.955,
+      "mrr@10": 0.6718902116402116
+    },
+    "hybrid+rerank": {
+      "ndcg@10": 0.7023326178307051,
+      "recall@10": 0.8394444444444444,
+      "recall@100": 0.9616666666666667,
+      "mrr@10": 0.6673597883597883
+    }
+  },
+  "acronym_id_slice": {
+    "bm25": {
+      "ndcg@10": 0.6765437440553933,
+      "recall@10": 0.8006578947368421,
+      "recall@100": 0.8912280701754386,
+      "mrr@10": 0.6443217418546365
+    },
+    "dense": {
+      "ndcg@10": 0.7149790037748034,
+      "recall@10": 0.8353070175438596,
+      "recall@100": 0.9539473684210527,
+      "mrr@10": 0.6838476399331663
+    },
+    "hybrid": {
+      "ndcg@10": 0.7079400108805686,
+      "recall@10": 0.8484649122807018,
+      "recall@100": 0.9605263157894737,
+      "mrr@10": 0.6692930242272347
+    },
+    "dense+rerank": {
+      "ndcg@10": 0.6983816219397851,
+      "recall@10": 0.8276315789473684,
+      "recall@100": 0.9539473684210527,
+      "mrr@10": 0.6641865079365079
+    },
+    "hybrid+rerank": {
+      "ndcg@10": 0.6824115242300295,
+      "recall@10": 0.8054824561403509,
+      "recall@100": 0.9605263157894737,
+      "mrr@10": 0.6530388471177945
+    }
+  },
+  "git_commit": "not committed",
+  "python": "3.12.10",
+  "machine": "AMD64 Family 23 Model 17 Stepping 0, AuthenticAMD",
+  "index_seconds": 4.4,
+  "runtime_seconds": 2957.4
+}
