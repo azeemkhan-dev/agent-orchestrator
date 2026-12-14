@@ -4,7 +4,7 @@
 - Embedding model: `BAAI/bge-small-en-v1.5`; BM25 k1=1.2, b=0.75
 - Hybrid = RRF (k=60) over the top 100 of each retriever
 - +rerank = `Xenova/ms-marco-MiniLM-L-6-v2` cross-encoder re-orders the top 20; the rest keep their first-stage order
-- Commit: not committed; runtime 2957s
+- Commit: 741ac26; runtime 31s
 
 ## All queries
 
