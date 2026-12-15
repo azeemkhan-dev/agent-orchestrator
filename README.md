@@ -5,7 +5,8 @@ By Azeem Khan ([connect.azeemkhan@gmail.com](mailto:connect.azeemkhan@gmail.com)
 You give it a goal in plain English. It asks a language model to split the goal into steps,
 runs the independent steps at the same time as separate agents, stops to ask you before
 anything with side effects, and saves its progress after every step so a crashed run can pick
-up where it left off.
+up where it left off. When an agent is missing something only you know, it asks you, and
+what you tell it is remembered for later runs.
 
 ![Live dashboard: the goal becomes a DAG, an LRU cache and a rate limiter are written in parallel, each file save waits for approval, and a final step compares the designs](docs/demo.gif)
 
@@ -24,16 +25,22 @@ first, and a last step that depends on the other three compares the two designs 
    capped by a semaphore). Each step is a worker agent with its own tool loop, and tool calls
    made in the same turn run in parallel too.
 3. **Ask a human.** Steps marked `requires_approval`, and tools with side effects such as
-   `write_file`, wait until someone approves them.
+   `write_file`, wait until someone approves them. An agent can also stop and ask you a
+   question when it's missing something only you know, and a step that keeps failing asks
+   you for guidance before it gives up.
 4. **Checkpoint.** The run state is saved after every step changes status. If a run is
    interrupted or partly fails, `orchestrator resume <run_id>` continues it without
    re-running the steps that already finished.
 5. **Synthesize.** One last call combines the step results into a single answer.
+6. **Remember.** The finished run, and any answers you gave the agents, go into long-term
+   memory. The next run with a related goal starts with them, so you don't get asked again.
 
 ```
+        ┌──────────── long-term memory ◄───────────────────────────────┐
+        ▼                                                              │
 goal ──► planner ──► DAG ──► scheduler ──► worker agents (parallel) ──► synthesis
                       │           │               │
-                  validation  checkpoints    tools + approval gates
+                  validation  checkpoints    tools, approval gates, questions to you
 ```
 
 The scheduler is my own code, not LangGraph or another agent framework. It works with
@@ -98,7 +105,7 @@ Type a goal and watch it run. The plan is drawn as a DAG, grouped into waves of 
 together. Each card lights up while its step runs, tool calls are highlighted, and approvals
 pop up as Approve/Deny dialogs. FastAPI streams the events to the browser with Server-Sent
 Events (`POST /api/runs`, `GET /api/runs/{id}/events`,
-`POST /api/runs/{id}/approvals/{approval_id}`).
+`POST /api/runs/{id}/approvals/{approval_id}`, `POST /api/runs/{id}/questions/{question_id}`).
 
 To re-record the demo GIF (headless Chrome, with mouse movement and typing at a human pace):
 
@@ -107,10 +114,73 @@ pip install playwright pillow
 python scripts/record_demo.py --out docs/demo.gif   # with `orchestrator serve` running
 ```
 
+### Escalation: agents that ask you
+
+Approvals are yes/no and fixed in advance. Escalation is the agent's own call. Every worker
+has an `ask_human` tool for when it can't finish the step well without something only you
+know: a missing requirement, or a choice that changes the result. In the terminal the
+question appears as a prompt; in the dashboard it opens a dialog with a text box, and the
+step's card says "question for you". An empty answer (or an unattended run with
+`--auto-approve`) tells the agent to carry on with its best guess and say what it assumed.
+
+A step can also escalate when it fails. Once its retries are used up, it asks you what to do
+before it gives up, and shows you the error. If you reply with guidance ("use the v2
+endpoint", "skip the header row"), the step gets one more attempt with your guidance added
+to its prompt. If you leave it empty, the step fails the same way it did before.
+
+Two details I had to get right:
+
+- **The step timeout stops while you think.** A step has 300 seconds by default, and a
+  person may take longer than that to answer. The timeout is paused while a question is
+  open and resumes with the time that was left, so a slow answer doesn't time out the step
+  and then ask the same question again on the retry. The model's own work still counts.
+- **Waiting doesn't hold a worker slot.** The question after a failure is asked outside the
+  parallelism limit, so other steps keep running while one waits for you.
+
+Every question and answer is saved in the step's checkpoint (`escalations`), and the waits
+show up in the trace and on the dashboard timeline. `ORCH_ASK_HUMAN=false` turns off both
+kinds; `ORCH_ESCALATE_ON_FAILURE=false` turns off only the question after a failure.
+
+### Long-term memory
+
+Checkpoints let one run survive a crash. Memory carries what was learned from one run to the
+next. Two kinds of entries are saved in `.memory/memory.json`:
+
+- **Finished runs:** the goal and the final answer. Only runs that finished with status
+  `done` are saved. A partial answer ("the file wasn't written") would mislead later runs.
+- **Your answers:** every question an agent asked you, with your answer.
+
+When a run starts, its goal is searched against memory with BM25, the same keyword scorer
+the document search uses, so memory needs no extra packages or models. The top 3 matches go
+to the planner and to every worker, labeled as background notes that may be out of date. An
+entry is only recalled if it shares at least two meaningful words with the goal, so another
+goal that merely starts with "write" doesn't pull it in. Workers also get a `recall_memory`
+tool to search memory with their own query.
+
+In a real run with Gemini, I asked for a `format_price` function and the agent asked me
+which currency and number format to use (I said euros, `1.234,50 EUR`). The next run asked
+for a `format_discount` function "formatted the way our shop shows prices". It recalled the
+earlier run and my answer, didn't ask again, read `price.py` and built on `format_price`, so
+`format_discount(1500, 20)` returns `1.200,00 EUR`.
+
+```bash
+orchestrator memory list                # newest first
+orchestrator memory search euro format  # what a run would recall
+orchestrator memory forget <id>         # remove one entry; `clear` removes all
+```
+
+The dashboard lists memory below the final answer (`GET /api/memory`). Set `ORCH_MEMORY_DIR`
+to an empty value to turn memory off. In Docker Compose it lives on its own volume.
+
+This is deliberately simple: one JSON file, keyword search, and no summarizing or forgetting
+policy beyond a 1,000-entry cap. It works for one person's runs. A shared server with many
+users would want a per-user store and embedding search.
+
 ### Tracing
 
 Every run records a tree of timed spans: planning, each step, each attempt, every LLM call
-(with its own token counts), every tool call, approval waits and the final synthesis. It
+(with its own token counts), every tool call, approval waits, questions to you and the final
+synthesis. It
 works like OpenTelemetry: the current span lives in a context variable, so steps started as
 separate asyncio tasks and tools run with `asyncio.gather` attach to the right parent on their
 own. The spans are saved in the run's checkpoint, so a resumed run adds to the same trace.
@@ -245,6 +315,8 @@ limits. With Claude it's four. To go back to Claude, remove `ORCH_PROVIDER` (or 
 | `python_syntax_check` | Checks that generated code parses, without running it |
 | `read_file`, `list_files` | Read from the workspace folder |
 | `write_file` | Write into the workspace folder; needs approval |
+| `ask_human` | Ask you a question and wait for the answer (every step has it) |
+| `recall_memory` | Search notes from earlier runs (every step has it when memory is on) |
 
 The file tools can't reach outside `--workspace` (default `./workspace`).
 
@@ -254,9 +326,10 @@ The file tools can't reach outside `--workspace` (default `./workspace`).
 src/orchestrator/
   planner.py     goal -> validated Plan (structured output + self-correction)
   dag.py         Plan / Step models, validation, topological order
-  executor.py    scheduler, worker agent loop, retries, timeouts, synthesis
+  executor.py    scheduler, worker agent loop, retries, timeouts, escalation, synthesis
   tools.py       tool registry and built-in tools
-  approval.py    human-in-the-loop approvers
+  approval.py    human-in-the-loop: approvals and questions (terminal, auto)
+  memory.py      long-term memory across runs (JSON file + BM25 recall)
   checkpoint.py  run state + file and Redis checkpoint stores
   tracing.py     spans, LLM call tracing, Perfetto export, timing tree
   llm.py         LLM interface + Claude client (adaptive thinking, effort, refusal fallback)
@@ -293,6 +366,9 @@ tests, and a second job builds the Docker image and smoke-tests the Compose stac
 - [x] Redis checkpoint store
 - [x] Tracing: span tree per run, CLI view, Perfetto export, live dashboard timeline
 - [x] Docker Compose (app + Redis), built and smoke-tested in CI
+- [x] Escalation: agents ask the human (`ask_human`), failing steps ask for guidance
+- [x] Long-term memory across runs, recalled by the planner and workers
+- [ ] Specialist workers (coder, reviewer) and re-planning when a step fails
 
 ## License
 

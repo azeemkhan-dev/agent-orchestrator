@@ -70,7 +70,7 @@ class ToolRegistry:
         return [self.get(n).to_api() for n in sorted(set(names))]
 
 
-def _schema(properties: dict[str, Any]) -> dict[str, Any]:
+def object_schema(properties: dict[str, Any]) -> dict[str, Any]:
     return {
         "type": "object",
         "properties": properties,
@@ -200,20 +200,20 @@ def _workspace_tools(workspace: Path) -> list[Tool]:
         Tool(
             "read_file",
             "Read a UTF-8 text file from the workspace. Path is relative to the workspace.",
-            _schema({"path": {"type": "string"}}),
+            object_schema({"path": {"type": "string"}}),
             read_file,
         ),
         Tool(
             "write_file",
             "Create or overwrite a text file in the workspace. Needs human approval.",
-            _schema({"path": {"type": "string"}, "content": {"type": "string"}}),
+            object_schema({"path": {"type": "string"}, "content": {"type": "string"}}),
             write_file,
             side_effects=True,
         ),
         Tool(
             "list_files",
             "List all files in the workspace.",
-            _schema({}),
+            object_schema({}),
             list_files,
         ),
     ]
@@ -230,7 +230,7 @@ def build_default_registry(
         Tool(
             "calculator",
             "Evaluate an arithmetic expression (+ - * / // % ** and parentheses).",
-            _schema({"expression": {"type": "string"}}),
+            object_schema({"expression": {"type": "string"}}),
             _calculator,
         )
     )
@@ -239,7 +239,7 @@ def build_default_registry(
             "python_syntax_check",
             "Check that Python source code parses, without running it. "
             "Use it to validate code before presenting or saving it.",
-            _schema({"code": {"type": "string"}}),
+            object_schema({"code": {"type": "string"}}),
             _python_syntax_check,
         )
     )
@@ -296,7 +296,7 @@ def search_docs_tool(
         "search_docs",
         "Search the ingested document collection (hybrid keyword + semantic search). "
         "Returns the 5 most relevant passages with their source file. Cite sources by name.",
-        _schema({"query": {"type": "string"}}),
+        object_schema({"query": {"type": "string"}}),
         search_docs,
     )
 

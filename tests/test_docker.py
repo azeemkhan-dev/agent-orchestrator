@@ -25,13 +25,13 @@ ROOT = Path(__file__).resolve().parent.parent
 
 def client_with(monkeypatch: pytest.MonkeyPatch, store: Any, tmp_path: Path) -> TestClient:
     monkeypatch.setattr("orchestrator.web.make_checkpoint_store", lambda settings: store)
-    app = create_app(Settings(checkpoint_dir=tmp_path), tmp_path / "ws",
+    app = create_app(Settings(checkpoint_dir=tmp_path, memory_dir=tmp_path / "m"), tmp_path / "w",
                      llm_factory=lambda s: FakeLLM([]))
     return TestClient(app)
 
 
 def test_health_with_file_store(tmp_path: Path) -> None:
-    app = create_app(Settings(checkpoint_dir=tmp_path), tmp_path / "ws",
+    app = create_app(Settings(checkpoint_dir=tmp_path, memory_dir=tmp_path / "m"), tmp_path / "w",
                      llm_factory=lambda s: FakeLLM([]))
     body = TestClient(app).get("/api/health").json()
     assert body["status"] == "ok" and body["store"] == "FileCheckpointStore"
@@ -93,6 +93,9 @@ def test_compose_dockerfile_and_app_agree() -> None:
     assert "/api/health" in paths
     assert "workspace:/home/app/workspace" in app["volumes"]
     assert "mkdir /home/app/workspace" in dockerfile and "USER app" in dockerfile
+    # Long-term memory lives in its own volume, in a folder the app user owns.
+    assert "memory:/home/app/.memory" in app["volumes"]
+    assert "/home/app/.memory" in dockerfile and "memory" in compose["volumes"]
 
     # Secrets stay out of the image.
     ignored = (ROOT / ".dockerignore").read_text(encoding="utf-8").split()

@@ -214,7 +214,8 @@ def test_trace_endpoint(tmp_path: Path) -> None:
 
     from orchestrator.web import create_app
 
-    settings = Settings(step_max_retries=0, checkpoint_dir=tmp_path / "ckpt")
+    settings = Settings(step_max_retries=0, checkpoint_dir=tmp_path / "ckpt",
+                        memory_dir=tmp_path / "mem")
     llm = FakeLLM([PLAN], worker=worker)
     with TestClient(create_app(settings, tmp_path / "ws", llm_factory=lambda s: llm)) as client:
         assert client.get("/").headers["cache-control"] == "no-cache"  # never a stale page

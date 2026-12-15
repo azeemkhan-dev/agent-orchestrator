@@ -31,9 +31,19 @@ class StepStatus(StrEnum):
     PENDING = "pending"
     RUNNING = "running"
     AWAITING_APPROVAL = "awaiting_approval"
+    AWAITING_INPUT = "awaiting_input"  # an agent asked the human a question
     DONE = "done"
     FAILED = "failed"
     SKIPPED = "skipped"
+
+
+class HumanExchange(BaseModel):
+    """One escalation: what the step asked the human, and the answer ("" = no answer)."""
+
+    kind: Literal["question", "failure"]  # the agent asked, or the step ran out of retries
+    question: str
+    answer: str = ""
+    asked_at: float = Field(default_factory=time.time)
 
 
 class StepRecord(BaseModel):
@@ -43,6 +53,7 @@ class StepRecord(BaseModel):
     attempts: int = 0
     started_at: float | None = None
     finished_at: float | None = None
+    escalations: list[HumanExchange] = Field(default_factory=list)
 
 
 RunStatus = Literal["planning", "running", "done", "partial", "failed"]
@@ -58,6 +69,7 @@ class RunState(BaseModel):
     final_answer: str | None = None
     error: str | None = None
     usage: dict[str, int] = Field(default_factory=dict)
+    memory_notes: str = ""  # entries recalled from long-term memory for this run
     trace: list[Span] = Field(default_factory=list)  # see orchestrator.tracing
 
     @classmethod

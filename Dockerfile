@@ -20,10 +20,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 COPY --from=build /wheels /wheels
 RUN pip install --no-cache-dir /wheels/*.whl && rm -rf /wheels
 
-# Run as a normal user. The workspace folder is created here so a Docker volume mounted on
-# it inherits this owner and the agents can write files into it.
-RUN useradd --create-home --uid 10001 app && mkdir /home/app/workspace \
-    && chown app:app /home/app/workspace
+# Run as a normal user. The workspace and memory folders are created here so the Docker volumes
+# mounted on them inherit this owner and the app can write into them.
+RUN useradd --create-home --uid 10001 app && mkdir /home/app/workspace /home/app/.memory \
+    && chown app:app /home/app/workspace /home/app/.memory
 USER app
 WORKDIR /home/app
 

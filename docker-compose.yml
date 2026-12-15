@@ -35,8 +35,10 @@ services:
       - "127.0.0.1:8000:8000"
     volumes:
       - workspace:/home/app/workspace  # files the agents write
+      - memory:/home/app/.memory  # long-term memory: past runs and answers to agents
     restart: unless-stopped
 
 volumes:
   redis-data:
   workspace:
+  memory:

@@ -1,5 +1,6 @@
 """Command line: `orchestrator run "goal"`, `orchestrator resume RUN_ID`,
-`orchestrator trace RUN_ID`, `orchestrator ingest FOLDER` and `orchestrator serve`."""
+`orchestrator trace RUN_ID`, `orchestrator ingest FOLDER`, `orchestrator memory ...` and
+`orchestrator serve`."""
 
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ from orchestrator.checkpoint import RunState, make_checkpoint_store
 from orchestrator.config import Settings
 from orchestrator.executor import Orchestrator
 from orchestrator.llm import RefusalError, make_llm
+from orchestrator.memory import MemoryStore, format_notes
 from orchestrator.planner import PlanningError
 from orchestrator.tools import build_default_registry, reranker_factory
 
@@ -102,6 +104,32 @@ def _trace(args: argparse.Namespace) -> int:
     return 0
 
 
+def _memory(args: argparse.Namespace) -> int:
+    settings = Settings.from_env()
+    if settings.memory_dir is None:
+        print("Long-term memory is off (ORCH_MEMORY_DIR is empty).")
+        return 1
+    memory = MemoryStore(settings.memory_dir)
+    if args.action == "list":
+        entries = asyncio.run(memory.all())
+        for e in reversed(entries):
+            print(f"{e.id:<28} {e.kind:<6} {e.title[:80]}")
+        print(f"\n{len(entries)} entries in {memory.path}")
+    elif args.action == "search":
+        found = asyncio.run(memory.search(" ".join(args.text), k=5))
+        print(format_notes(found) if found else "No matching entries.")
+    elif args.action == "forget":
+        if not args.text:
+            print("Give the id of the entry to forget (see `orchestrator memory list`).")
+            return 1
+        removed = asyncio.run(memory.forget(args.text[0]))
+        print("Forgotten." if removed else f"No entry with id {args.text[0]!r}.")
+        return 0 if removed else 1
+    else:  # clear
+        print(f"Removed {asyncio.run(memory.clear())} entries.")
+    return 0
+
+
 def _report(state: RunState) -> None:
     print(f"\nRun {state.run_id}: {state.status}")
     if state.error:
@@ -134,6 +162,7 @@ async def _main(args: argparse.Namespace) -> int:
             approver=approver,
             settings=settings,
             on_event=_print_event,
+            memory=MemoryStore(settings.memory_dir) if settings.memory_dir else None,
         )
         if args.command == "run":
             state = await orchestrator.run(args.goal)
@@ -174,6 +203,9 @@ def main(argv: list[str] | None = None) -> int:
     trace_p.add_argument("run_id")
     trace_p.add_argument("--chrome", metavar="FILE",
                          help="also write the trace as JSON for ui.perfetto.dev")
+    memory_p = sub.add_parser("memory", help="list, search or forget long-term memory")
+    memory_p.add_argument("action", choices=["list", "search", "forget", "clear"])
+    memory_p.add_argument("text", nargs="*", help="search words, or the id to forget")
     serve_p = sub.add_parser("serve", help="start the live web dashboard")
     serve_p.add_argument("--host", default="127.0.0.1")
     serve_p.add_argument("--port", type=int, default=8000)
@@ -192,6 +224,8 @@ def main(argv: list[str] | None = None) -> int:
         return _ingest(args)
     if args.command == "trace":
         return _trace(args)
+    if args.command == "memory":
+        return _memory(args)
     try:
         return asyncio.run(_main(args))
     except KeyboardInterrupt:

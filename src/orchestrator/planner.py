@@ -62,11 +62,20 @@ async def make_plan(
     *,
     max_steps: int = 8,
     max_attempts: int = 2,
+    notes: str = "",
 ) -> Plan:
+    """`notes` are recalled memories from earlier runs, shown as background only."""
     system = PLANNER_SYSTEM.format(
         max_steps=max_steps, catalog=tools.catalog() or "(no tools available)"
     )
-    messages: list[dict[str, Any]] = [{"role": "user", "content": f"Goal: {goal}"}]
+    content = f"Goal: {goal}"
+    if notes:
+        content += (
+            "\n\nNotes from earlier runs (background only, possibly out of date; use them "
+            "where they help, for example to follow an answer the human gave before):\n\n"
+            + notes
+        )
+    messages: list[dict[str, Any]] = [{"role": "user", "content": content}]
     errors: list[str] = []
 
     for _ in range(max_attempts):

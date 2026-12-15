@@ -59,6 +59,8 @@
   .tl-bar.k-llm       { top: 4px; height: 12px; background: var(--running); opacity: 0.85; }
   .tl-bar.k-tool      { top: 4px; height: 12px; background: #7b4fc9; }
   .tl-bar.k-approval  { top: 4px; height: 12px; background: var(--awaiting); opacity: 0.8; }
+  .tl-bar.k-human     { top: 4px; height: 12px; opacity: 0.85;
+                        background: repeating-linear-gradient(135deg, var(--awaiting) 0 4px, #e0b04f 4px 8px); }
   .tl-axis { display: grid; grid-template-columns: 150px minmax(0, 1fr); font: 10.5px var(--mono); color: var(--muted); margin-top: 4px; }
   .tl-axis div:last-child { display: flex; justify-content: space-between; }
   .tl-foot { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin-top: 10px; font: 12px var(--mono); color: var(--muted); }
@@ -79,6 +81,8 @@
   .card.running .badge { color: var(--running); }
   .card.awaiting { border-left-color: var(--awaiting); box-shadow: 0 0 0 3px #c98a0b33; }
   .card.awaiting .badge { color: var(--awaiting); }
+  .card.asking { border-left-color: var(--awaiting); box-shadow: 0 0 0 3px #c98a0b33; }
+  .card.asking .badge { color: var(--awaiting); }
   .card.done { border-left-color: var(--done); } .card.done .badge { color: var(--done); }
   .card.failed { border-left-color: var(--failed); } .card.failed .badge { color: var(--failed); }
   .card.skipped { border-left-color: var(--skipped); opacity: .6; } .card.skipped .badge { color: var(--skipped); }
@@ -104,6 +108,17 @@
   .k-start { color: var(--running); } .k-done, .k-finish { color: var(--done); }
   .k-fail, .k-error { color: var(--failed); } .k-approval, .k-approval_resolved { color: var(--awaiting); }
   .k-tool { color: #2b4f99; } .k-skip { color: var(--skipped); }
+  .k-question, .k-question_resolved, .k-question_auto, .k-ask, .k-answer { color: var(--awaiting); }
+  .k-memory { color: #7b4fc9; }
+
+  #memory { list-style: none; margin: 0; padding: 4px 0; max-height: 260px; overflow-y: auto; }
+  #memory li { padding: 8px 16px; border-bottom: 1px dashed #eeebe4; font-size: 13px; }
+  #memory li:last-child { border-bottom: 0; }
+  #memory .kind { font: 600 10.5px var(--mono); text-transform: uppercase; color: #7b4fc9; margin-right: 6px; }
+  #memory .when { font: 11px var(--mono); color: var(--muted); float: right; }
+  #memory .text { color: var(--muted); font-size: 12.5px; margin-top: 2px; overflow: hidden;
+                  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  #memory .empty { padding: 18px 0; }
 
   #modal { position: fixed; inset: 0; background: #1d1d1b66; display: none; align-items: center; justify-content: center; }
   #modal.show { display: flex; }
@@ -112,6 +127,8 @@
   #modal p { color: var(--muted); margin: 0 0 12px; font-size: 13px; }
   #modal pre { background: #f6f5f1; padding: 10px 12px; border-radius: 8px; white-space: pre-wrap;
                word-break: break-word; font: 12px var(--mono); max-height: 240px; overflow-y: auto; }
+  #modal textarea { width: 100%; min-height: 70px; margin-top: 12px; display: none; }
+  #modal.asking textarea { display: block; }
   #modal .row { display: flex; gap: 10px; justify-content: flex-end; margin-top: 14px; }
   .approve { background: var(--done); color: #fff; } .deny { background: #efede7; color: var(--ink); }
   @media (max-width: 1200px) { main { grid-template-columns: 1fr; } #log { max-height: 320px; } }
@@ -155,6 +172,11 @@
       <h2>Final answer</h2>
       <div id="answer"><span style="color:var(--muted)">Waiting for a run.</span></div>
     </section>
+
+    <section class="panel">
+      <h2>Long-term memory · recalled by later runs</h2>
+      <ul id="memory"><li class="empty">Loading…</li></ul>
+    </section>
   </div>
 
   <section class="panel">
@@ -165,9 +187,10 @@
 
 <div id="modal">
   <div class="box">
-    <h3>Approval needed</h3>
+    <h3 id="m-title">Approval needed</h3>
     <p id="m-step"></p>
     <pre id="m-req"></pre>
+    <textarea id="m-answer" placeholder="Type your answer. Leave it empty to let the agent decide."></textarea>
     <div class="row">
       <button class="deny" id="m-deny">Deny</button>
       <button class="approve" id="m-ok">Approve</button>
@@ -250,6 +273,14 @@ function handle(ev) {
       break;
     }
     case "approval_resolved": if (s && stepState[s] === "awaiting") setStep(s, "running"); break;
+    case "question": {
+      const q = JSON.parse(ev.detail);
+      approvals.push({step: s, type: "question", ...q});
+      if (s) setStep(s, "asking");
+      showNextApproval();
+      break;
+    }
+    case "question_resolved": if (s && stepState[s] === "asking") setStep(s, "running"); break;
     case "final": {
       const f = JSON.parse(ev.detail);
       $("#answer").innerHTML = f.final_answer ? md(f.final_answer)
@@ -263,7 +294,7 @@ function handle(ev) {
       $("#answer").innerHTML = `<span style="color:var(--failed)">${esc(ev.detail)}</span>`;
       break;
     case "span": spans.push(JSON.parse(ev.detail)); tlTimer ??= setTimeout(renderTimeline, 150); break;
-    case "end": es.close(); $("#go").disabled = false; break;
+    case "end": es.close(); $("#go").disabled = false; loadMemory(); break;
   }
 }
 
@@ -284,7 +315,7 @@ function renderTimeline() {
   const t1 = Math.max(...spans.map(s => s.end ?? s.start));
   const total = Math.max(t1 - t0, 0.001);
   const pct = (t) => ((t - t0) / total * 100).toFixed(3) + "%";
-  const order = {step: 0, plan: 0, synthesis: 0, approval: 1, llm: 2, tool: 3};
+  const order = {step: 0, plan: 0, synthesis: 0, approval: 1, llm: 2, tool: 3, human: 4};
   let html = "";
   for (const lane of lanes) {
     const bars = shown.filter(s => laneOf(s) === lane).sort((a, b) => order[a.kind] - order[b.kind]);
@@ -311,7 +342,7 @@ function renderTimeline() {
   html += `<div class="tl-foot"><span><b>${total.toFixed(1)}s</b> total</span>`
     + `<span><b>${llm.length}</b> LLM calls · <b>${tokens.toLocaleString()}</b> tokens</span>`
     + (busy > 0 && stepTime > busy * 1.05 ? `<span><b>${(stepTime / busy).toFixed(1)}×</b> step work done in parallel</span>` : "")
-    + key("var(--running)", "LLM") + key("#7b4fc9", "tool") + key("var(--awaiting)", "approval")
+    + key("var(--running)", "LLM") + key("#7b4fc9", "tool") + key("var(--awaiting)", "approval / question")
     + (runId ? `<a href="/api/runs/${encodeURIComponent(runId)}/trace" download="trace-${esc(runId)}.json" title="Open in ui.perfetto.dev">Download trace ↓</a>` : "")
     + `</div>`;
   $("#tl-wrap").innerHTML = html;
@@ -322,7 +353,7 @@ function log(ev) {
   const li = document.createElement("li");
   const t = new Date(ev.ts * 1000).toLocaleTimeString([], {hour12: false});
   let detail = ev.detail;
-  if (ev.kind === "approval") detail = JSON.parse(detail).request;
+  if (ev.kind === "approval" || ev.kind === "question") detail = JSON.parse(detail).request;
   if (ev.kind === "final") detail = JSON.parse(detail).status;
   if (detail.length > 220) detail = detail.slice(0, 218) + "…";
   li.innerHTML = `<span class="t">${t}</span><span class="k k-${ev.kind}">${ev.kind}</span> `
@@ -384,7 +415,8 @@ function setStep(id, state, detail) {
   if (!card) return;
   stepState[id] = state;
   card.className = "card " + state;
-  card.querySelector(".badge").textContent = state === "awaiting" ? "awaiting approval" : state;
+  card.querySelector(".badge").textContent =
+    {awaiting: "awaiting approval", asking: "question for you"}[state] || state;
   if (detail) card.querySelector(".result").textContent = detail;
   drawEdges();
 }
@@ -395,23 +427,46 @@ function markTool(id, tool) {
 }
 
 // --- approvals ----------------------------------------------------------------------------
+// Approvals (yes/no) and questions (free text) share one dialog, answered in arrival order.
 function showNextApproval() {
   if ($("#modal").classList.contains("show") || !approvals.length) return;
   const a = approvals[0];
+  const asking = a.type === "question";
+  $("#modal").classList.toggle("asking", asking);
+  $("#m-title").textContent = asking ? "An agent needs your input" : "Approval needed";
   $("#m-step").textContent = a.step ? `Step “${a.step}” is waiting for you.` : "A step is waiting for you.";
   $("#m-req").textContent = a.request;
+  $("#m-ok").textContent = asking ? "Send answer" : "Approve";
+  $("#m-deny").textContent = asking ? "Skip" : "Deny";
+  $("#m-answer").value = "";
   $("#modal").classList.add("show");
+  if (asking) $("#m-answer").focus();
 }
-async function decide(approve) {
+async function decide(yes) {
   const a = approvals.shift();
   $("#modal").classList.remove("show");
-  await fetch(`/api/runs/${runId}/approvals/${a.id}`, {
-    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({approve}),
-  });
+  const [url, body] = a.type === "question"
+    ? [`/api/runs/${runId}/questions/${a.id}`, {answer: yes ? $("#m-answer").value : ""}]
+    : [`/api/runs/${runId}/approvals/${a.id}`, {approve: yes}];
+  await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
   showNextApproval();
 }
 $("#m-ok").onclick = () => decide(true);
 $("#m-deny").onclick = () => decide(false);
+
+// --- long-term memory ---------------------------------------------------------------------
+async function loadMemory() {
+  const box = $("#memory");
+  try {
+    const m = await (await fetch("/api/memory")).json();
+    if (!m.enabled) { box.innerHTML = '<li class="empty">Memory is off (ORCH_MEMORY_DIR is empty).</li>'; return; }
+    if (!m.entries.length) { box.innerHTML = '<li class="empty">Nothing yet. Finished runs and your answers to agents are saved here.</li>'; return; }
+    box.innerHTML = m.entries.slice(0, 30).map(e => `<li><span class="when">${new Date(e.created_at * 1000).toLocaleString([], {dateStyle: "short", timeStyle: "short"})}</span>`
+      + `<span class="kind">${e.kind === "answer" ? "your answer" : "run"}</span>${esc(e.title)}`
+      + `<div class="text">${esc(e.text)}</div></li>`).join("");
+  } catch { box.innerHTML = '<li class="empty">Could not load memory.</li>'; }
+}
+loadMemory();
 
 // --- helpers ------------------------------------------------------------------------------
 function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }

@@ -35,6 +35,13 @@ class Settings:
     # Cross-encoder that re-ranks search_docs results, e.g. Xenova/ms-marco-MiniLM-L-6-v2.
     # Empty = off (the model is a download, so it is opt-in).
     rag_rerank: str = ""
+    # Escalation: workers get an ask_human tool, and a step that runs out of retries asks
+    # the human for guidance before it is marked failed.
+    ask_human: bool = True
+    escalate_on_failure: bool = True
+    # Long-term memory across runs (see orchestrator.memory). Empty memory_dir = off.
+    memory_dir: Path | None = Path(".memory")
+    memory_recall_k: int = 3  # past entries shown to the planner and workers
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -55,4 +62,16 @@ class Settings:
             redis_ttl_s=int(ttl) if (ttl := os.getenv("ORCH_REDIS_TTL_S")) else None,
             rag_index=Path(os.getenv("ORCH_RAG_INDEX", str(cls.rag_index))),
             rag_rerank=os.getenv("ORCH_RAG_RERANK", cls.rag_rerank).strip(),
+            ask_human=_flag("ORCH_ASK_HUMAN", cls.ask_human),
+            escalate_on_failure=_flag("ORCH_ESCALATE_ON_FAILURE", cls.escalate_on_failure),
+            memory_dir=Path(mem) if (mem := os.getenv("ORCH_MEMORY_DIR", ".memory").strip())
+            else None,
+            memory_recall_k=int(os.getenv("ORCH_MEMORY_RECALL_K", cls.memory_recall_k)),
         )
+
+
+def _flag(name: str, default: bool) -> bool:
+    value = os.getenv(name)
+    if value is None or not value.strip():
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}

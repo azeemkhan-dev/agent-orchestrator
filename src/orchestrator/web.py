@@ -3,6 +3,8 @@
 POST /api/runs                         start a run        -> {"run_id": ...}
 GET  /api/runs/{run_id}/events         live event stream (replays history on connect)
 POST /api/runs/{run_id}/approvals/{id} answer a human-in-the-loop approval
+POST /api/runs/{run_id}/questions/{id} answer a question an agent escalated to the human
+GET  /api/memory                       long-term memory entries, newest first
 GET  /                                 the demo dashboard
 """
 
@@ -26,6 +28,7 @@ from orchestrator.checkpoint import make_checkpoint_store
 from orchestrator.config import Settings
 from orchestrator.executor import Orchestrator
 from orchestrator.llm import LLM, make_llm
+from orchestrator.memory import MemoryStore
 from orchestrator.tools import build_default_registry, reranker_factory
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -41,6 +44,10 @@ class Decision(BaseModel):
     approve: bool
 
 
+class Answer(BaseModel):
+    answer: str = Field(default="", max_length=4000)  # "" = skip the question
+
+
 @dataclass
 class LiveRun:
     """Event history plus live subscribers for one run."""
@@ -49,6 +56,7 @@ class LiveRun:
     history: list[dict[str, Any]] = field(default_factory=list)
     listeners: set[asyncio.Queue[dict[str, Any]]] = field(default_factory=set)
     approvals: dict[str, asyncio.Future[bool]] = field(default_factory=dict)
+    questions: dict[str, asyncio.Future[str]] = field(default_factory=dict)
 
     def publish(self, kind: str, subject: str, detail: str) -> None:
         event = {
@@ -87,6 +95,23 @@ class WebApprover:
         self.run.publish("approval_resolved", step_id, "approved" if decision else "declined")
         return decision
 
+    async def ask(self, question: str) -> str:
+        match = _STEP_IN_REQUEST.search(question)
+        step_id = match.group(1) if match else ""
+        if self.auto_approve:  # unattended run: nobody is there to answer
+            self.run.publish("question_auto", step_id, question)
+            return ""
+        question_id = uuid.uuid4().hex[:8]
+        future: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+        self.run.questions[question_id] = future
+        self.run.publish("question", step_id, json.dumps({"id": question_id, "request": question}))
+        try:
+            answer = await future
+        finally:
+            self.run.questions.pop(question_id, None)
+        self.run.publish("question_resolved", step_id, "answered" if answer else "skipped")
+        return answer
+
 
 def create_app(
     settings: Settings | None = None,
@@ -104,6 +129,7 @@ def create_app(
     runs: dict[str, LiveRun] = {}
     background: set[asyncio.Task[None]] = set()
     store = make_checkpoint_store(settings)  # shared by every run (one Redis connection pool)
+    memory = MemoryStore(settings.memory_dir) if settings.memory_dir else None
 
     async def drive(run: LiveRun, request: RunRequest) -> None:
         try:
@@ -117,6 +143,7 @@ def create_app(
                 approver=WebApprover(run, request.auto_approve),
                 settings=settings,
                 on_event=run.publish,
+                memory=memory,
             )
             state = await orchestrator.run(request.goal, run_id=run.run_id)
             run.publish(
@@ -215,5 +242,22 @@ def create_app(
             raise HTTPException(404, "no pending approval with that id")
         future.set_result(decision.approve)
         return {"ok": True}
+
+    @app.post("/api/runs/{run_id}/questions/{question_id}")
+    async def reply(run_id: str, question_id: str, answer: Answer) -> dict[str, bool]:
+        run = runs.get(run_id)
+        future = run.questions.get(question_id) if run else None
+        if future is None or future.done():
+            raise HTTPException(404, "no pending question with that id")
+        future.set_result(answer.answer.strip())
+        return {"ok": True}
+
+    @app.get("/api/memory")
+    async def list_memory() -> dict[str, Any]:
+        """Long-term memory entries, newest first."""
+        if memory is None:
+            return {"enabled": False, "entries": []}
+        entries = await memory.all()
+        return {"enabled": True, "entries": [e.model_dump() for e in reversed(entries)]}
 
     return app

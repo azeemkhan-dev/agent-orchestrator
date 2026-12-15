@@ -10,6 +10,7 @@ build/
 .ruff_cache/
 .env
 .checkpoints/
+.memory/
 workspace/
 data/
 .rag_index/

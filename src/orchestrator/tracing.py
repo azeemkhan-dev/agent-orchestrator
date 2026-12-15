@@ -1,7 +1,8 @@
 """Tracing: a timed span for each unit of work in a run.
 
 A run produces a tree of spans: the run, planning, each step, each attempt of a step, every
-LLM call (with its token counts) and tool call, approval waits and the final synthesis. The
+LLM call (with its token counts) and tool call, approval waits, questions to the human and
+the final synthesis. The
 design follows OpenTelemetry: the current tracer and parent span live in context variables,
 so steps started with `asyncio.create_task` and tools run with `asyncio.gather` attach to the
 right parent without passing anything around.
@@ -36,7 +37,9 @@ def now() -> float:
     return _WALL_ANCHOR + (time.perf_counter() - _PERF_ANCHOR)
 
 
-SpanKind = Literal["run", "plan", "step", "attempt", "llm", "tool", "approval", "synthesis"]
+SpanKind = Literal[
+    "run", "plan", "step", "attempt", "llm", "tool", "approval", "human", "synthesis"
+]
 
 
 class Span(BaseModel):
