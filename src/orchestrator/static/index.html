@@ -98,6 +98,14 @@
                 overflow-x: auto; font: 12.5px/1.5 var(--mono); }
   #answer code { font-family: var(--mono); background: #efede7; padding: 0 4px; border-radius: 3px; }
   #answer pre code { background: none; padding: 0; }
+  #answer p { margin: 0 0 10px; }
+  #answer h4 { margin: 14px 0 6px; font-size: 14.5px; }
+  #answer h4:first-child { margin-top: 0; }
+  #answer ul { margin: 0 0 10px; padding-left: 20px; }
+  #answer li { margin: 2px 0; }
+  #answer table { border-collapse: collapse; margin: 4px 0 12px; font-size: 13px; }
+  #answer th, #answer td { border: 1px solid var(--line); padding: 5px 10px; text-align: left; vertical-align: top; }
+  #answer th { background: #f4f2ec; font-weight: 600; }
   .stack { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
 
   #log { list-style: none; margin: 0; padding: 6px 0; max-height: calc(100vh - 140px); overflow-y: auto;
@@ -433,7 +441,7 @@ function setStep(id, state, detail) {
   card.className = "card " + state;
   card.querySelector(".badge").textContent =
     {awaiting: "awaiting approval", asking: "question for you"}[state] || state;
-  if (detail) card.querySelector(".result").textContent = detail;
+  if (detail) card.querySelector(".result").textContent = plainText(detail);
   drawEdges();
 }
 
@@ -487,11 +495,74 @@ loadMemory();
 // --- helpers ------------------------------------------------------------------------------
 function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 function md(text) {
-  // Minimal, safe Markdown: escape first, then code fences, inline code, bold, line breaks.
+  // Small, safe Markdown: escape first, then code fences, headings, lists, tables, inline code,
+  // bold, italics and simple inline maths ($50 \times 60$).
   const parts = esc(text).split(/```[a-zA-Z0-9]*\n?/);
-  return parts.map((p, i) => i % 2 ? `<pre><code>${p.replace(/\n$/, "")}</code></pre>`
-    : p.replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>")
-  ).join("");
+  return parts.map((p, i) => i % 2 ? `<pre><code>${p.replace(/\n$/, "")}</code></pre>` : mdBlocks(p))
+    .join("");
+}
+
+function mdBlocks(text) {
+  const lines = text.split("\n"), out = [];
+  let para = [];
+  const flush = () => { if (para.length) out.push(`<p>${para.map(mdInline).join("<br>")}</p>`); para = []; };
+  const cells = (row) => row.trim().replace(/^\||\|$/g, "").split("|").map(c => mdInline(c.trim()));
+  for (let i = 0; i < lines.length; i++) {
+    // A bullet split over two lines ("- **" then "`name`**: ...") is joined back together.
+    if (/^\s*[-*]\s*(\*\*)?\s*$/.test(lines[i]) && i + 1 < lines.length && lines[i + 1].trim()) {
+      lines[i + 1] = lines[i].trim().replace(/^([-*])\s*/, "$1 ") + lines[i + 1].trimStart();
+      continue;
+    }
+    const line = lines[i];
+    if (/^\s*\|.*\|\s*$/.test(line) && /^\s*\|?\s*:?-{2,}/.test(lines[i + 1] || "")) {
+      flush();
+      const head = cells(line), rows = [];
+      for (i += 2; i < lines.length && /^\s*\|/.test(lines[i]); i++) rows.push(cells(lines[i]));
+      i--;
+      out.push(`<table><tr>${head.map(c => `<th>${c}</th>`).join("")}</tr>`
+        + rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join("")}</tr>`).join("") + "</table>");
+    } else if (/^#{1,6}\s+/.test(line)) {
+      flush(); out.push(`<h4>${mdInline(line.replace(/^#{1,6}\s+/, ""))}</h4>`);
+    } else if (/^\s*[-*]\s+\S/.test(line)) {
+      flush();
+      const items = [];
+      for (; i < lines.length && /^\s*[-*]\s+\S/.test(lines[i]); i++) items.push(lines[i].replace(/^\s*[-*]\s+/, ""));
+      i--;
+      out.push(`<ul>${items.map(t => `<li>${mdInline(t)}</li>`).join("")}</ul>`);
+    } else if (!line.trim() || /^\s*[-*]\s*$/.test(line)) {
+      flush();
+    } else {
+      para.push(line);
+    }
+  }
+  flush();
+  return out.join("");
+}
+
+// Simple inline maths ($50 \times 60$) as plain text.
+function tex(x) {
+  return texSymbols(x).replace(/[{}]/g, "").replace(/\s+/g, " ").trim();
+}
+
+function texSymbols(x) {
+  return x.replace(/\\text\{\s*([^}]*?)\s*\}/g, " $1").replace(/\\times/g, "×")
+    .replace(/\\cdot/g, "·").replace(/\\approx/g, "≈").replace(/\\leq?/g, "≤").replace(/\\geq?/g, "≥")
+    .replace(/\\[,;! ]/g, " ");
+}
+
+// Card previews are plain text, cut at 160 characters by the server, so Markdown in them can
+// be cut in half ("**75,000" or "$ 300"). Keep the words, drop the markup.
+function plainText(s) {
+  return texSymbols(s.replace(/```[a-zA-Z0-9]*/g, "").replace(/\$(?=\S)([^$\n]+?)(?<=\S)\$(?!\d)/g, (_, x) => tex(x)))
+    .replace(/\$(?=[\s\\])/g, "")  // an opening "$" of maths whose end was cut off; "$5" stays
+    .replace(/\*\*|`/g, "").replace(/(^|\s)#{1,6}\s+/g, "$1").replace(/\s+/g, " ").trim();
+}
+
+function mdInline(s) {
+  return s.replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\$(?=\S)([^$\n]+?)(?<=\S)\$(?!\d)/g, (_, x) => tex(x))
+    .replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>")
+    .replace(/(^|[\s(])\*([^*\s][^*]*?)\*(?=[\s).,:;]|$)/g, "$1<i>$2</i>");
 }
 </script>
 </body>

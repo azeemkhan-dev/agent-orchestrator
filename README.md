@@ -8,13 +8,15 @@ anything with side effects, and saves its progress after every step so a crashed
 up where it left off. When an agent is missing something only you know, it asks you, and
 what you tell it is remembered for later runs.
 
-![Live dashboard: the goal becomes a DAG, an LRU cache and a rate limiter are written in parallel, each file save waits for approval, and a final step compares the designs](docs/demo.gif)
+![Live dashboard: the goal becomes a DAG of five steps with roles, two coders write an LRU cache and a rate limiter in parallel after approval, a reviewer checks both files, and a writer compares the designs in a table](docs/demo.gif)
 
-In the demo above, one goal asks for two Python utilities at once: a thread-safe LRU cache
-with O(1) get and put, and a token-bucket rate limiter. The planner turns it into four steps.
-The two files are written and syntax-checked in parallel, while a calculator step works out
-that 50 requests per second is 4,320,000 per day. Both file-writing steps stop for approval
-first, and a last step that depends on the other three compares the two designs in a table.
+In the demo above, one goal asks for two Python utilities at once, a thread-safe LRU cache
+with O(1) get and put and a token-bucket rate limiter, plus a review of both. The planner
+turns it into five steps and gives each one a role. A researcher works out with the
+calculator that 50 requests per second is 4,320,000 per day, while two coders write and
+syntax-check the files in parallel, each after its save is approved. A reviewer then reads
+both files, and a writer compares the two designs in a table. Nothing in the run is staged;
+only the mouse and typing were scripted for the recording.
 
 ## How a run works
 
@@ -110,11 +112,16 @@ pop up as Approve/Deny dialogs. FastAPI streams the events to the browser with S
 Events (`POST /api/runs`, `GET /api/runs/{id}/events`,
 `POST /api/runs/{id}/approvals/{approval_id}`, `POST /api/runs/{id}/questions/{question_id}`).
 
-To re-record the demo GIF (headless Chrome, with mouse movement and typing at a human pace):
+To re-record the demo GIFs (headless Chrome, with mouse movement and typing at a human pace):
 
 ```bash
 pip install playwright pillow
-python scripts/record_demo.py --out docs/demo.gif   # with `orchestrator serve` running
+# with `orchestrator serve` running
+python scripts/record_demo.py --out docs/demo.gif --width 1280 --height 720 --interval 0.1
+# with `python scripts/serve_with_failure.py --port 8001` running (see Re-planning)
+python scripts/record_demo.py --url http://127.0.0.1:8001 --out docs/replan.gif \
+    --width 1280 --height 720 --interval 0.1 --answer "Try again with a simpler version." \
+    --goal "Write a Python function word_count(text) that counts words, save it to word_count.py, and have it reviewed for edge cases. Also calculate how many words a 300-page book has at 250 words per page."
 ```
 
 ### Worker roles
@@ -167,12 +174,16 @@ dashboard the DAG is redrawn with the new steps, and finished cards keep their s
 Re-planning is capped at one repair per run by default (`ORCH_MAX_REPLANS`; 0 turns it off),
 so a goal that can't be done doesn't loop.
 
-To check it with Gemini, I forced the first step that could write files to fail. Planning,
-re-planning and every other step were real model calls. For "write `word_count(text)`, save
-it, and have it reviewed", the coder step failed, and the planner replaced it and its
-reviewer with `write_code_alternative` and `review_code_alternative`. The new coder wrote
-and syntax-checked `word_count.py`, the reviewer returned `Verdict: pass`, and the run
-finished as `done`.
+![Re-planning: a coder step fails, asks for guidance, fails again, and the planner replaces it and the steps after it while the finished calculator step keeps its result](docs/replan.gif)
+
+A real step rarely fails on cue, so for this recording the failure is forced.
+[`scripts/serve_with_failure.py`](scripts/serve_with_failure.py) starts the dashboard with
+every model call of the first file-writing step raising an error. Planning, re-planning,
+every other step and the final answer are real Gemini calls. In the recording, `write_code`
+fails, asks for guidance, gets "Try again with a simpler version." and fails again. The
+planner then replaces it, its reviewer and the summary step with three new steps. The
+calculator step had already finished, so it keeps its result and isn't redone, and the run
+ends as `done`.
 
 ### Escalation: agents that ask you
 

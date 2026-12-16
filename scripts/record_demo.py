@@ -7,6 +7,10 @@ step cards and the event log.
 
 Usage (with `orchestrator serve` running):
     python scripts/record_demo.py --out docs/demo.gif
+
+For the re-planning demo, start scripts/serve_with_failure.py instead and pass its goal:
+    python scripts/record_demo.py --url http://127.0.0.1:8001 --out docs/replan.gif \
+        --goal "..." --answer "..."
 """
 
 from __future__ import annotations
@@ -24,7 +28,8 @@ from playwright.async_api import Page, async_playwright
 GOAL = (
     "Build two Python utilities in parallel: a thread-safe LRU cache with O(1) get and put "
     "(lru_cache.py) and a token-bucket rate limiter (rate_limiter.py). Use type hints and "
-    "check each file parses before saving it. Also calculate requests per day at 50 requests "
+    "check each file parses before saving it, then review both files for bugs. Also "
+    "calculate requests per day at 50 requests "
     "per second. Finally, compare both designs and their complexity in a short table."
 )
 
@@ -207,7 +212,8 @@ async def watch_until(hand: Hand, condition: str, limit_s: float = 300) -> None:
 
 
 async def record(
-    url: str, out: str, width: int, height: int, interval: float, goal: str = GOAL
+    url: str, out: str, width: int, height: int, interval: float, goal: str = GOAL,
+    answer: str = "",
 ) -> None:
     async with async_playwright() as p:
         browser = await p.chromium.launch(channel="chrome", headless=True)
@@ -236,7 +242,8 @@ async def record(
         await asyncio.sleep(0.3)
         await hand.move_to(width * 0.4, height * 0.62)
 
-        # Approve each gated step (for example a file save) as it comes up, until the run ends.
+        # Approve each gated step (for example a file save) as it comes up, and answer each
+        # question from an agent with `answer` (empty = skip), until the run ends.
         done = "document.querySelector('#status').textContent.includes('tokens')"
         while True:
             await watch_until(hand, f"!!document.querySelector('#modal.show') || {done}")
@@ -246,7 +253,17 @@ async def record(
             await hand.point_at("#m-req")  # read the request first
             await asyncio.sleep(random.uniform(0.9, 1.5))
             request = await page.inner_text("#m-step") + await page.inner_text("#m-req")
-            await hand.click("#m-ok")
+            asking = await page.evaluate("document.querySelector('#modal.asking') !== null")
+            if asking and answer:
+                await hand.click("#m-answer")
+                await asyncio.sleep(0.3)
+                await type_like_a_person(page, answer, typo_at=None)
+                await asyncio.sleep(0.5)
+                await hand.click("#m-ok")
+            elif asking:
+                await hand.click("#m-deny")  # "Skip"
+            else:
+                await hand.click("#m-ok")
             # Queued approvals show up in the same dialog straight away, so wait until it
             # closes or shows a different request.
             await page.wait_for_function(
@@ -259,11 +276,18 @@ async def record(
             if not await page.evaluate("!!document.querySelector('#modal.show')"):
                 await hand.move_to(width * random.uniform(0.3, 0.5), height * 0.7)
 
-        # Scroll down to the answer and read through it.
+        # Scroll down to the timeline, look at it, then on to the answer and read through it.
         await asyncio.sleep(1.2)
         await hand.move_to(width * 0.35, height * 0.65)
-        await hand.scroll(700)
-        await asyncio.sleep(0.8)
+        for panel in ("Timeline", "Final answer"):
+            top = await page.evaluate(
+                """(title) => [...document.querySelectorAll('h2')]
+                    .find(h => h.textContent.startsWith(title))
+                    .getBoundingClientRect().top""",
+                panel,
+            )
+            await hand.scroll(max(0.0, top - 70))
+            await asyncio.sleep(2.2 if panel == "Timeline" else 0.8)
         for _ in range(3):
             await hand.move_to(hand.x + random.uniform(60, 160), hand.y + random.uniform(15, 35),
                                speed=0.8)
@@ -305,8 +329,10 @@ def main() -> None:
     parser.add_argument("--height", type=int, default=810)
     parser.add_argument("--interval", type=float, default=0.07, help="seconds between frames")
     parser.add_argument("--goal", default=GOAL)
+    parser.add_argument("--answer", default="", help="typed when an agent asks a question")
     args = parser.parse_args()
-    asyncio.run(record(args.url, args.out, args.width, args.height, args.interval, args.goal))
+    asyncio.run(record(args.url, args.out, args.width, args.height, args.interval, args.goal,
+                       args.answer))
 
 
 if __name__ == "__main__":
