@@ -29,11 +29,13 @@ first, and a last step that depends on the other three compares the two designs 
    `write_file`, wait until someone approves them. An agent can also stop and ask you a
    question when it's missing something only you know, and a step that keeps failing asks
    you for guidance before it gives up.
-4. **Checkpoint.** The run state is saved after every step changes status. If a run is
+4. **Re-plan.** If a step still fails, the planner replaces it, and the steps that depended
+   on it, with new steps that try another way. The rest of the plan keeps running.
+5. **Checkpoint.** The run state is saved after every step changes status. If a run is
    interrupted or partly fails, `orchestrator resume <run_id>` continues it without
    re-running the steps that already finished.
-5. **Synthesize.** One last call combines the step results into a single answer.
-6. **Remember.** The finished run, and any answers you gave the agents, go into long-term
+6. **Synthesize.** One last call combines the step results into a single answer.
+7. **Remember.** The finished run, and any answers you gave the agents, go into long-term
    memory. The next run with a related goal starts with them, so you don't get asked again.
 
 ```
@@ -138,6 +140,38 @@ With Gemini, the goal "write `slugify(title)`, save it to `slugify.py`, and have
 reviewed for edge cases" became two steps: a coder that wrote and syntax-checked the file,
 then a reviewer that depended on it, read the file and returned `Verdict: pass` with its
 notes.
+
+### Re-planning when a step fails
+
+A failing step first retries, then asks you for guidance. If it still fails, the planner
+repairs the plan instead of giving up on that branch:
+
+1. The failed step and every step that depends on it, directly or indirectly, come out of
+   the plan. They can't have started, because they were waiting for it.
+2. The planner gets the goal, the finished steps with their results, the failed step's
+   task, tools and error, any guidance you gave, and the steps that were removed. It returns
+   new steps that reach the same outcome another way. They can build on finished steps, so
+   nothing that worked is redone.
+3. The new steps go through the same checks as a first plan (a valid DAG, known tools,
+   tools the role may use), plus two more: no reused ids and no dependency on a removed
+   step. A mistake goes back to the planner once for correction.
+
+Steps on other branches keep running while this happens. If the planner finds no other way,
+or fails, the plan stays as it was and the dependents are skipped as before. Each repair
+is saved in the checkpoint (`replans`: what failed, the error, the removed steps with their
+records, and what replaced them), shows up as a `replan` span in the trace, and is passed to
+the final synthesis so the answer can say what changed. On the dashboard the DAG is redrawn
+with the new steps, and finished cards keep their state.
+
+Re-planning is capped at one repair per run by default (`ORCH_MAX_REPLANS`; 0 turns it off),
+so a goal that can't be done doesn't loop.
+
+To check it with Gemini, I forced the first step that could write files to fail. Planning,
+re-planning and every other step were real model calls. For "write `word_count(text)`, save
+it, and have it reviewed", the coder step failed, and the planner replaced it and its
+reviewer with `write_code_alternative` and `review_code_alternative`. The new coder wrote
+and syntax-checked `word_count.py`, the reviewer returned `Verdict: pass`, and the run
+finished as `done`.
 
 ### Escalation: agents that ask you
 
@@ -348,10 +382,11 @@ The file tools can't reach outside `--workspace` (default `./workspace`).
 
 ```
 src/orchestrator/
-  planner.py     goal -> validated Plan (structured output + self-correction)
+  planner.py     goal -> validated Plan (structured output + self-correction), re-planning
   dag.py         Plan / Step models, validation, topological order
   roles.py       worker roles: instructions and tool limits per role
-  executor.py    scheduler, worker agent loop, retries, timeouts, escalation, synthesis
+  executor.py    scheduler, worker agent loop, retries, timeouts, escalation, re-planning,
+                 synthesis
   tools.py       tool registry and built-in tools
   approval.py    human-in-the-loop: approvals and questions (terminal, auto)
   memory.py      long-term memory across runs (JSON file + BM25 recall)
@@ -394,7 +429,7 @@ tests, and a second job builds the Docker image and smoke-tests the Compose stac
 - [x] Escalation: agents ask the human (`ask_human`), failing steps ask for guidance
 - [x] Long-term memory across runs, recalled by the planner and workers
 - [x] Specialist workers: the planner assigns roles (researcher, coder, reviewer, writer)
-- [ ] Re-planning when a step fails
+- [x] Re-planning when a step fails: the failed branch is replaced, capped per run
 
 ## License
 

@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from pydantic import BaseModel, Field
 
-from orchestrator.dag import Plan
+from orchestrator.dag import Plan, Step
 from orchestrator.tracing import Span
 
 if TYPE_CHECKING:
@@ -56,6 +56,18 @@ class StepRecord(BaseModel):
     escalations: list[HumanExchange] = Field(default_factory=list)
 
 
+class Replan(BaseModel):
+    """One repair of the plan: a step failed for good and was replaced (see make_replan)."""
+
+    failed_step: str
+    error: str
+    removed: list[Step]  # the failed step first, then the steps that depended on it
+    records: dict[str, StepRecord]  # their records at the time they were removed
+    added: list[str] = Field(default_factory=list)  # ids of the replacement steps
+    note: str = ""  # why nothing was added, when the planner gave up or failed
+    at: float = Field(default_factory=time.time)
+
+
 RunStatus = Literal["planning", "running", "done", "partial", "failed"]
 
 
@@ -70,6 +82,7 @@ class RunState(BaseModel):
     error: str | None = None
     usage: dict[str, int] = Field(default_factory=dict)
     memory_notes: str = ""  # entries recalled from long-term memory for this run
+    replans: list[Replan] = Field(default_factory=list)
     trace: list[Span] = Field(default_factory=list)  # see orchestrator.tracing
 
     @classmethod

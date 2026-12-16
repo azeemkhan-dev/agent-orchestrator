@@ -13,6 +13,7 @@ from orchestrator.approval import Approver
 from orchestrator.checkpoint import (
     CheckpointStore,
     HumanExchange,
+    Replan,
     RunState,
     StepRecord,
     StepStatus,
@@ -21,7 +22,7 @@ from orchestrator.config import Settings
 from orchestrator.dag import Plan, Step
 from orchestrator.llm import LLM, RefusalError
 from orchestrator.memory import MemoryEntry, MemoryStore, format_notes
-from orchestrator.planner import make_plan
+from orchestrator.planner import make_plan, make_replan
 from orchestrator.roles import ROLES
 from orchestrator.tools import ToolRegistry, object_schema
 from orchestrator.tracing import Span, TracedLLM, Tracer, span, use_tracer
@@ -205,8 +206,13 @@ class Orchestrator:
                 break
             done, _ = await asyncio.wait(running, return_when=asyncio.FIRST_COMPLETED)
             for task in done:
-                running.pop(task)
+                step_id = running.pop(task)
                 task.result()  # _run_step handles its own errors; re-raise only real bugs
+                if state.steps[step_id].status is StepStatus.FAILED:
+                    # Other steps keep running while the planner works on a replacement.
+                    await self._replan(state, step_id)
+            plan = state.plan
+            assert plan is not None
             await self._save(state)
 
         statuses = [r.status for r in state.steps.values()]
@@ -494,6 +500,90 @@ class Orchestrator:
             await self._memory_write(self.memory.add(entry))
         return answer
 
+    # --- re-planning --------------------------------------------------------------------
+
+    async def _replan(self, state: RunState, failed_id: str) -> None:
+        """Replace a step that failed for good, and its dependents, with new planned steps.
+
+        Steps that don't depend on the failed one are untouched and may still be running.
+        If the planner gives up or fails, the plan stays as it was and the dependents are
+        skipped as usual.
+        """
+        if len(state.replans) >= self.settings.max_replans:
+            return
+        plan = state.plan
+        assert plan is not None
+        removed_ids = _dependents(plan, failed_id) | {failed_id}
+        kept = [s for s in plan.steps if s.id not in removed_ids]
+        removed = [plan.get(failed_id)] + [
+            s for s in plan.steps if s.id in removed_ids and s.id != failed_id
+        ]
+        failed = state.steps[failed_id]
+        replan = Replan(
+            failed_step=failed_id,
+            error=failed.error or "unknown error",
+            removed=removed,
+            records={s.id: state.steps[s.id].model_copy(deep=True) for s in removed},
+        )
+        self._emit("replan", failed_id, "step failed for good; asking the planner to "
+                   f"replace {', '.join(s.id for s in removed)}")
+        new_steps: list[Step] = []
+        try:
+            async with span("replan", "plan", failed_step=failed_id) as current:
+                new_steps = await make_replan(
+                    self.llm, state.goal, self.tools, kept=kept, removed=removed_ids,
+                    situation=self._replan_situation(state, kept, removed),
+                )
+                current.attrs["added"] = [s.id for s in new_steps]
+        except Exception as exc:  # the run carries on as if there were no re-planning
+            replan.note = f"re-planning failed: {exc}"
+        else:
+            if not new_steps:
+                replan.note = "the planner found no other way to do this"
+        state.replans.append(replan)
+        if not new_steps:
+            self._emit("replan", failed_id, replan.note)
+            await self._save(state)
+            return
+
+        replan.added = [s.id for s in new_steps]
+        state.plan = Plan(steps=[*kept, *new_steps])
+        for step_id in removed_ids:
+            del state.steps[step_id]
+        for step in new_steps:
+            state.steps[step.id] = StepRecord()
+        await self._save(state)
+        self._emit("replan", failed_id, "replaced by " + ", ".join(replan.added))
+        self._emit("plan_ready", state.run_id, state.plan.model_dump_json())
+        for step in new_steps:
+            deps = f" (after {', '.join(step.depends_on)})" if step.depends_on else ""
+            self._emit("plan", step.id, f"[{step.role}] {step.task}{deps}")
+
+    @staticmethod
+    def _replan_situation(state: RunState, kept: list[Step], removed: list[Step]) -> str:
+        lines = [f"Goal: {state.goal}", "", "Finished steps (use their results, don't redo them):"]
+        for step in kept:
+            record = state.steps[step.id]
+            if record.status is StepStatus.DONE:
+                lines.append(f"- {step.id} ({step.role}): {step.task}\n  Result: "
+                             + _preview(record.result or "", 600))
+        others = [s for s in kept if state.steps[s.id].status is not StepStatus.DONE]
+        if others:
+            lines += ["", "Other steps still in the plan (not finished yet):"]
+            lines += [f"- {s.id} ({s.role}): {s.task}" for s in others]
+        failed, *dependents = removed
+        record = state.steps[failed.id]
+        lines += ["", f"Failed step: {failed.id} ({failed.role}): {failed.task}",
+                  f"Tools it had: {', '.join(failed.tools) or 'none'}",
+                  f"Error after {record.attempts} attempt(s): {record.error}"]
+        guidance = [e.answer for e in record.escalations if e.kind == "failure" and e.answer]
+        if guidance:
+            lines.append("The human's guidance, which was tried too: " + " / ".join(guidance))
+        if dependents:
+            lines += ["", "Removed with it, because they depended on it:"]
+            lines += [f"- {s.id} ({s.role}): {s.task}" for s in dependents]
+        return "\n".join(lines)
+
     # --- long-term memory ---------------------------------------------------------------
 
     async def _recall(self, state: RunState) -> None:
@@ -542,6 +632,9 @@ class Orchestrator:
                 f"[{record.status.value}: {record.error}]"
             )
             parts.append(f"## {step.id}: {step.task}\n{body}")
+        for r in state.replans:
+            outcome = f"replaced by {', '.join(r.added)}" if r.added else r.note
+            parts.append(f"## note: step {r.failed_step} failed ({r.error}); {outcome}")
         async with span("synthesis", "synthesis"):
             response = await self.llm.create(
                 system=SYNTH_SYSTEM,
@@ -582,6 +675,19 @@ class Orchestrator:
     def _emit(self, kind: str, subject: str, detail: str) -> None:
         if self._on_event:
             self._on_event(kind, subject, detail)
+
+
+def _dependents(plan: Plan, step_id: str) -> set[str]:
+    """Every step that depends on `step_id`, directly or through other steps."""
+    found: set[str] = set()
+    frontier = {step_id}
+    while frontier:
+        frontier = {
+            s.id for s in plan.steps
+            if s.id not in found and frontier.intersection(s.depends_on)
+        }
+        found |= frontier
+    return found
 
 
 def _worker_system(role: str) -> str:

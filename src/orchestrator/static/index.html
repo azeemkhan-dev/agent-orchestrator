@@ -111,6 +111,7 @@
   .k-tool { color: #2b4f99; } .k-skip { color: var(--skipped); }
   .k-question, .k-question_resolved, .k-question_auto, .k-ask, .k-answer { color: var(--awaiting); }
   .k-memory { color: #7b4fc9; }
+  .k-replan { color: var(--failed); font-weight: 600; }
 
   #memory { list-style: none; margin: 0; padding: 4px 0; max-height: 260px; overflow-y: auto; }
   #memory li { padding: 8px 16px; border-bottom: 1px dashed #eeebe4; font-size: 13px; }
@@ -261,6 +262,7 @@ function handle(ev) {
   switch (ev.kind) {
     case "run": setStatus(`Run <b>${esc(s)}</b> · planning`); break;
     case "plan_ready": plan = JSON.parse(ev.detail); renderDag(); setStatus(`Run <b>${esc(runId)}</b> · executing`); break;
+    case "replan": setStatus(`Run <b>${esc(runId)}</b> · re-planning: ${esc(ev.detail)}`); break;
     case "start": setStep(s, "running"); break;
     case "tool": markTool(s, ev.detail.split(" ")[0]); break;
     case "done": setStep(s, "done", ev.detail); break;
@@ -364,6 +366,13 @@ function log(ev) {
 
 // --- DAG ----------------------------------------------------------------------------------
 function renderDag() {
+  // A re-plan redraws the DAG: finished cards keep their state, result and used tools.
+  const keep = {};
+  for (const card of document.querySelectorAll("#dag .card")) {
+    const id = card.id.slice(5);
+    keep[id] = {state: stepState[id], result: card.querySelector(".result").textContent,
+                used: [...card.querySelectorAll(".tool.used")].map(t => t.dataset.t)};
+  }
   const depth = {};
   const byId = Object.fromEntries(plan.steps.map(s => [s.id, s]));
   const d = (id) => depth[id] ??= (byId[id].depends_on.length ? 1 + Math.max(...byId[id].depends_on.map(d)) : 0);
@@ -389,6 +398,11 @@ function renderDag() {
     }
     dag.appendChild(c);
   });
+  for (const [id, k] of Object.entries(keep)) {
+    if (!document.getElementById("step-" + id)) { delete stepState[id]; continue; }
+    if (k.state && k.state !== "pending") setStep(id, k.state, k.result);
+    for (const t of k.used) markTool(id, t);
+  }
   requestAnimationFrame(drawEdges);
 }
 

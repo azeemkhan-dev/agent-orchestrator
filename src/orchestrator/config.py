@@ -42,6 +42,9 @@ class Settings:
     # Long-term memory across runs (see orchestrator.memory). Empty memory_dir = off.
     memory_dir: Path | None = Path(".memory")
     memory_recall_k: int = 3  # past entries shown to the planner and workers
+    # Re-planning: a step that still fails after retries and guidance is replaced, together
+    # with the steps that depend on it, by new steps from the planner. 0 = off.
+    max_replans: int = 1  # per run
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -67,6 +70,7 @@ class Settings:
             memory_dir=Path(mem) if (mem := os.getenv("ORCH_MEMORY_DIR", ".memory").strip())
             else None,
             memory_recall_k=int(os.getenv("ORCH_MEMORY_RECALL_K", cls.memory_recall_k)),
+            max_replans=int(os.getenv("ORCH_MAX_REPLANS", cls.max_replans)),
         )
 
 
