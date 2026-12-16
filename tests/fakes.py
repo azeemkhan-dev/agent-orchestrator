@@ -44,6 +44,7 @@ class FakeLLM:
         self.active = 0
         self.max_active = 0
         self.step_calls: list[str] = []
+        self.systems: dict[str, str] = {}  # step id -> the worker's system prompt
 
     async def create(
         self,
@@ -61,6 +62,7 @@ class FakeLLM:
             return text_response("FINAL ANSWER")
 
         self.step_calls.append(step_task(messages))
+        self.systems[step_task(messages)] = system
         self.active += 1
         self.max_active = max(self.max_active, self.active)
         try:
@@ -72,12 +74,15 @@ class FakeLLM:
 
 def step(
     id: str, depends_on: list[str] | None = None, tools: list[str] | None = None,
-    requires_approval: bool = False,
+    requires_approval: bool = False, role: str | None = None,
 ) -> dict[str, Any]:
-    return {
+    out: dict[str, Any] = {
         "id": id,
         "task": f"do {id}",
         "depends_on": depends_on or [],
         "tools": tools or [],
         "requires_approval": requires_approval,
     }
+    if role is not None:
+        out["role"] = role
+    return out

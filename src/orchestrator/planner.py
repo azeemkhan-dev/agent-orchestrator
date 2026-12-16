@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 from orchestrator.dag import Plan
 from orchestrator.llm import LLM
+from orchestrator.roles import ROLES, check_roles, role_catalog
 from orchestrator.tools import ToolRegistry
 
 PLAN_SCHEMA: dict[str, Any] = {
@@ -23,8 +24,9 @@ PLAN_SCHEMA: dict[str, Any] = {
                     "depends_on": {"type": "array", "items": {"type": "string"}},
                     "tools": {"type": "array", "items": {"type": "string"}},
                     "requires_approval": {"type": "boolean"},
+                    "role": {"type": "string", "enum": list(ROLES)},
                 },
-                "required": ["id", "task", "depends_on", "tools", "requires_approval"],
+                "required": ["id", "task", "depends_on", "tools", "requires_approval", "role"],
                 "additionalProperties": False,
             },
         }
@@ -46,6 +48,12 @@ dependency between them run in parallel, so add a dependency only when the resul
 for steps that only need reasoning or writing.
 - Set requires_approval to true for a step whose purpose is to change files or take another \
 action with side effects.
+- Give each step the role that fits its work. A role limits the tools the step may use, so \
+choose tools from that role's list. When the goal involves code or other work that must be \
+correct, add a reviewer step that depends on the step it checks.
+
+Roles:
+{roles}
 
 Tool catalog:
 {catalog}"""
@@ -66,7 +74,9 @@ async def make_plan(
 ) -> Plan:
     """`notes` are recalled memories from earlier runs, shown as background only."""
     system = PLANNER_SYSTEM.format(
-        max_steps=max_steps, catalog=tools.catalog() or "(no tools available)"
+        max_steps=max_steps,
+        roles=role_catalog(tools.names),
+        catalog=tools.catalog() or "(no tools available)",
     )
     content = f"Goal: {goal}"
     if notes:
@@ -86,7 +96,7 @@ async def make_plan(
         except ValidationError as exc:
             errors = [f"the plan is not valid JSON for the schema: {exc}"]
         else:
-            errors = plan.validate_dag(tools.names)
+            errors = plan.validate_dag(tools.names) + check_roles(plan, tools.names)
             if len(plan.steps) > max_steps:
                 errors.append(f"the plan has {len(plan.steps)} steps; the limit is {max_steps}")
             if not errors:

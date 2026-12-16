@@ -74,6 +74,7 @@
   .card .badge { font: 600 10.5px var(--mono); text-transform: uppercase; color: var(--pending); }
   .card .task { margin-top: 4px; font-size: 13px; color: #3b3a36; }
   .card .tools { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 4px; }
+  .card .role { margin-top: 2px; font: 600 10.5px var(--mono); text-transform: uppercase; letter-spacing: .03em; color: #7b4fc9; }
   .card .tool { font: 11px var(--mono); background: #eef2fb; color: #2b4f99; padding: 1px 6px; border-radius: 4px; }
   .card .tool.used { background: #2b4f99; color: #fff; }
   .card .result { margin-top: 6px; font-size: 12px; color: var(--muted); max-height: 54px; overflow: hidden; }
@@ -379,6 +380,7 @@ function renderDag() {
       const card = document.createElement("div");
       card.className = "card"; card.id = "step-" + s.id;
       card.innerHTML = `<div class="id"><span>${esc(s.id)}</span><span class="badge">pending</span></div>`
+        + (s.role && s.role !== "general" ? `<div class="role">${esc(s.role)}</div>` : "")
         + `<div class="task">${esc(s.task)}</div>`
         + (s.tools.length ? `<div class="tools">${s.tools.map(t => `<span class="tool" data-t="${esc(t)}">${esc(t)}</span>`).join("")}</div>` : "")
         + (s.requires_approval ? `<div class="tools"><span class="tool" style="background:#fbf1dc;color:#8a5d00">needs approval</span></div>` : "")

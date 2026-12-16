@@ -22,6 +22,7 @@ from orchestrator.dag import Plan, Step
 from orchestrator.llm import LLM, RefusalError
 from orchestrator.memory import MemoryEntry, MemoryStore, format_notes
 from orchestrator.planner import make_plan
+from orchestrator.roles import ROLES
 from orchestrator.tools import ToolRegistry, object_schema
 from orchestrator.tracing import Span, TracedLLM, Tracer, span, use_tracer
 
@@ -178,7 +179,7 @@ class Orchestrator:
         self._emit("plan_ready", state.run_id, plan.model_dump_json())
         for step in plan.steps:
             deps = f" (after {', '.join(step.depends_on)})" if step.depends_on else ""
-            self._emit("plan", step.id, step.task + deps)
+            self._emit("plan", step.id, f"[{step.role}] {step.task}{deps}")
 
     # --- DAG execution ------------------------------------------------------------------
 
@@ -251,7 +252,9 @@ class Orchestrator:
                     changed = True
 
     async def _run_step(self, state: RunState, step: Step, semaphore: asyncio.Semaphore) -> None:
-        async with span(step.id, "step", task=step.task, depends_on=step.depends_on) as current:
+        async with span(
+            step.id, "step", task=step.task, role=step.role, depends_on=step.depends_on
+        ) as current:
             try:
                 await self._run_step_body(state, step, semaphore)
             finally:
@@ -356,9 +359,10 @@ class Orchestrator:
             )
         messages: list[dict[str, Any]] = [{"role": "user", "content": content}]
         tools = self._step_tools(step) or None
+        system = _worker_system(step.role)
 
         for _ in range(self.settings.max_tool_turns):
-            response = await self.llm.create(system=STEP_SYSTEM, messages=messages, tools=tools)
+            response = await self.llm.create(system=system, messages=messages, tools=tools)
             messages.append({"role": "assistant", "content": response.content})
 
             if response.stop_reason == "pause_turn":
@@ -578,6 +582,13 @@ class Orchestrator:
     def _emit(self, kind: str, subject: str, detail: str) -> None:
         if self._on_event:
             self._on_event(kind, subject, detail)
+
+
+def _worker_system(role: str) -> str:
+    """The worker prompt plus the role's own instructions (none for `general`)."""
+    known = ROLES.get(role)
+    extra = known.instructions if known else ""
+    return f"{STEP_SYSTEM}\n\n{extra}" if extra else STEP_SYSTEM
 
 
 def _preview(text: str, limit: int = 160) -> str:

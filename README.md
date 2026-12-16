@@ -18,12 +18,13 @@ first, and a last step that depends on the other three compares the two designs 
 
 ## How a run works
 
-1. **Plan.** The model turns the goal into a DAG of steps, returned as schema-constrained JSON.
-   I validate the plan (cycles, unknown steps, unknown tools), and if it's invalid the
-   planner gets one chance to fix it.
+1. **Plan.** The model turns the goal into a DAG of steps, returned as schema-constrained JSON,
+   and gives each step a role: researcher, coder, reviewer, writer or general. I validate
+   the plan (cycles, unknown steps, unknown tools, tools the role isn't allowed), and if it's
+   invalid the planner gets one chance to fix it.
 2. **Run in parallel.** Every step whose dependencies are done starts right away (asyncio,
-   capped by a semaphore). Each step is a worker agent with its own tool loop, and tool calls
-   made in the same turn run in parallel too.
+   capped by a semaphore). Each step is a worker agent with its own tool loop and the
+   instructions for its role, and tool calls made in the same turn run in parallel too.
 3. **Ask a human.** Steps marked `requires_approval`, and tools with side effects such as
    `write_file`, wait until someone approves them. An agent can also stop and ask you a
    question when it's missing something only you know, and a step that keeps failing asks
@@ -113,6 +114,30 @@ To re-record the demo GIF (headless Chrome, with mouse movement and typing at a 
 pip install playwright pillow
 python scripts/record_demo.py --out docs/demo.gif   # with `orchestrator serve` running
 ```
+
+### Worker roles
+
+The planner works like a supervisor: it gives every step to a specialist. Each role adds its
+own instructions to the worker's prompt and limits the tools the step may be given.
+
+| Role | Does | Tools it may use |
+|---|---|---|
+| `researcher` | Finds facts and says where each came from | `search_docs`, `read_file`, `list_files`, `calculator` |
+| `coder` | Writes complete code and checks that it parses | `python_syntax_check`, `read_file`, `list_files`, `write_file`, `calculator` |
+| `reviewer` | Checks earlier steps' work; starts with `Verdict: pass` or `Verdict: needs changes` | `python_syntax_check`, `read_file`, `list_files`, `calculator` |
+| `writer` | Turns earlier results into prose, using only their facts | `read_file`, `list_files` |
+| `general` | Anything else | any tool |
+
+The limit is checked when the plan is validated. A reviewer that the planner gives
+`write_file` is an invalid plan, and the error goes back to the planner like any other, so
+checking work and changing it stay in separate steps. `ask_human` and `recall_memory`
+stay available in every role. Plans saved before roles existed load as `general`, so old
+checkpoints still resume.
+
+With Gemini, the goal "write `slugify(title)`, save it to `slugify.py`, and have it
+reviewed for edge cases" became two steps: a coder that wrote and syntax-checked the file,
+then a reviewer that depended on it, read the file and returned `Verdict: pass` with its
+notes.
 
 ### Escalation: agents that ask you
 
@@ -325,6 +350,7 @@ The file tools can't reach outside `--workspace` (default `./workspace`).
 src/orchestrator/
   planner.py     goal -> validated Plan (structured output + self-correction)
   dag.py         Plan / Step models, validation, topological order
+  roles.py       worker roles: instructions and tool limits per role
   executor.py    scheduler, worker agent loop, retries, timeouts, escalation, synthesis
   tools.py       tool registry and built-in tools
   approval.py    human-in-the-loop: approvals and questions (terminal, auto)
@@ -367,7 +393,8 @@ tests, and a second job builds the Docker image and smoke-tests the Compose stac
 - [x] Docker Compose (app + Redis), built and smoke-tested in CI
 - [x] Escalation: agents ask the human (`ask_human`), failing steps ask for guidance
 - [x] Long-term memory across runs, recalled by the planner and workers
-- [ ] Specialist workers (coder, reviewer) and re-planning when a step fails
+- [x] Specialist workers: the planner assigns roles (researcher, coder, reviewer, writer)
+- [ ] Re-planning when a step fails
 
 ## License
 

@@ -13,6 +13,7 @@ class Step(BaseModel):
     depends_on: list[str] = Field(default_factory=list)
     tools: list[str] = Field(default_factory=list)
     requires_approval: bool = False
+    role: str = "general"  # see orchestrator.roles; old plans without a role load as general
 
 
 class Plan(BaseModel):
