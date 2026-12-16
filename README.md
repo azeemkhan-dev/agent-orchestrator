@@ -186,7 +186,8 @@ step's card says "question for you". An empty answer (or an unattended run with
 A step can also escalate when it fails. Once its retries are used up, it asks you what to do
 before it gives up, and shows you the error. If you reply with guidance ("use the v2
 endpoint", "skip the header row"), the step gets one more attempt with your guidance added
-to its prompt. If you leave it empty, the step fails the same way it did before.
+to its prompt. If you leave it empty, the step fails, and re-planning (above) gets a chance
+to replace it.
 
 Two details took some care:
 
