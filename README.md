@@ -130,10 +130,10 @@ own instructions to the worker's prompt and limits the tools the step may be giv
 | `writer` | Turns earlier results into prose, using only their facts | `read_file`, `list_files` |
 | `general` | Anything else | any tool |
 
-The limit is checked when the plan is validated. A reviewer that the planner gives
-`write_file` is an invalid plan, and the error goes back to the planner like any other, so
-checking work and changing it stay in separate steps. `ask_human` and `recall_memory`
-stay available in every role. Plans saved before roles existed load as `general`, so old
+The limit is checked when the plan is validated. If the planner gives a reviewer
+`write_file`, the plan is invalid and the error goes back to the planner like any other, so
+checking work and changing it stay in separate steps. Every role keeps `ask_human` and
+`recall_memory`. Plans saved before roles existed load as `general`, so old
 checkpoints still resume.
 
 With Gemini, the goal "write `slugify(title)`, save it to `slugify.py`, and have it
@@ -157,11 +157,12 @@ repairs the plan instead of giving up on that branch:
    step. A mistake goes back to the planner once for correction.
 
 Steps on other branches keep running while this happens. If the planner finds no other way,
-or fails, the plan stays as it was and the dependents are skipped as before. Each repair
-is saved in the checkpoint (`replans`: what failed, the error, the removed steps with their
-records, and what replaced them), shows up as a `replan` span in the trace, and is passed to
-the final synthesis so the answer can say what changed. On the dashboard the DAG is redrawn
-with the new steps, and finished cards keep their state.
+or fails, the plan stays as it was and the dependents are skipped as before.
+
+Each repair is saved in the checkpoint under `replans`: what failed, the error, the removed
+steps with their records, and what replaced them. It also shows up as a `replan` span in the
+trace, and the final synthesis is told about it so the answer can say what changed. On the
+dashboard the DAG is redrawn with the new steps, and finished cards keep their state.
 
 Re-planning is capped at one repair per run by default (`ORCH_MAX_REPLANS`; 0 turns it off),
 so a goal that can't be done doesn't loop.
