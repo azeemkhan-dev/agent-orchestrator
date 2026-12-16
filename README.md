@@ -128,7 +128,7 @@ before it gives up, and shows you the error. If you reply with guidance ("use th
 endpoint", "skip the header row"), the step gets one more attempt with your guidance added
 to its prompt. If you leave it empty, the step fails the same way it did before.
 
-Two details I had to get right:
+Two details took some care:
 
 - **The step timeout stops while you think.** A step has 300 seconds by default, and a
   person may take longer than that to answer. The timeout is paused while a question is
@@ -180,10 +180,9 @@ users would want a per-user store and embedding search.
 
 Every run records a tree of timed spans: planning, each step, each attempt, every LLM call
 (with its own token counts), every tool call, approval waits, questions to you and the final
-synthesis. It
-works like OpenTelemetry: the current span lives in a context variable, so steps started as
-separate asyncio tasks and tools run with `asyncio.gather` attach to the right parent on their
-own. The spans are saved in the run's checkpoint, so a resumed run adds to the same trace.
+synthesis. It works like OpenTelemetry: the current span lives in a context variable, so steps
+started as separate asyncio tasks and tools run with `asyncio.gather` attach to the right
+parent on their own. The spans are saved in the run's checkpoint, so a resumed run adds to the same trace.
 
 ```bash
 orchestrator trace <run_id>                     # timing tree with tokens per LLM call
